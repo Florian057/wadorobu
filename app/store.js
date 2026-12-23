@@ -9,6 +9,7 @@
 //   canAnalyze() -> bool, analyze(kind, blob, wardrobe) -> Objekt laut prompts.json
 //   canDetect() -> bool, detect(blob) -> [{name, category, color, styles, hockeyType, confidence, box}], nur eigener Server
 //   match(blob) -> {token, parts}, learn(token, outfit, pairs): Teile wiedererkennen, nur eigener Server
+//   canShop() -> bool, shop(kind, id) -> Foto-ID: Shop-Bild für kind "items"|"outfits" erstellen, nur eigener Server
 //   saveFile(name, blob)
 //   needsLogin, login(password)
 "use strict";
@@ -19,6 +20,7 @@ class StoreError extends Error {
   constructor(message, code) { super(message); this.code = code; }
 }
 
+const CUT = 1;
 const emptyData = () => Object.fromEntries(COLLECTIONS.map(c => [c, {}]));
 
 async function openStore() {
@@ -73,6 +75,9 @@ async function serverStore() {
       return r.id;
     },
     photoUrl: (id, asJpeg) => "/api/photos/" + encodeURIComponent(id) + (asJpeg ? "?format=jpeg" : ""),
+    // Aus dem Foto berechnet, null ohne YOLO: "shop" freigestellt, "skin" als Stoff für den Avatar.
+    // Der Browser behält das Ergebnis. CUT hochzählen, wenn sich die Berechnung in server/skin.py ändert.
+    cutUrl: (id, look, slot) => session.skin ? `/api/photos/${encodeURIComponent(id)}/${look}/${slot}?v=${CUT}` : null,
     storage: tidy => tidy ? call("storage/compact", { method: "POST" }) : call("storage"),
     removePhoto: id => call("photos/" + encodeURIComponent(id), { method: "DELETE" }),
     canAnalyze: async () => session.analyze,
@@ -83,6 +88,8 @@ async function serverStore() {
     // Ohne Vergleichsmodell bleibt der grobe Vergleich nach Art und Farbe
     match: async blob => session.match ? call("match", json({ photo: await toBase64(blob) }))
       : { token: "", parts: (await call("detect", json({ photo: await toBase64(blob) }))).parts },
+    canShop: () => Boolean(session.shop),
+    shop: async (kind, id) => (await call("shop", json({ kind, id }))).id,
     learn: (token, outfit, pairs) => call("learn", json({ token, outfit, pairs })),
     async saveFile(name, blob) {
       const a = document.createElement("a");
@@ -142,6 +149,7 @@ async function claudeStore() {
   return {
     kind: "claude",
     canDetect: () => false,
+    canShop: () => false,
     needsLogin: false,
     subscribe(onData, onError) {
       const data = emptyData(), waiting = new Set(COLLECTIONS);
@@ -261,7 +269,7 @@ async function exportAll(store, data, onProgress) {
 }
 
 const photoIds = data => [...new Set([...Object.values(data.items), ...Object.values(data.outfits)]
-  .map(d => d.photoId).filter(Boolean))];
+  .flatMap(d => [d.photoId, d.shopId]).filter(Boolean))];
 
 async function* linesOf(file) {
   const reader = file.stream().pipeThrough(new TextDecoderStream()).getReader();
@@ -309,10 +317,12 @@ async function importAll(store, current, file, onProgress) {
     for (const [id, doc] of Object.entries(head[collection] || {})) {
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || !doc || typeof doc !== "object") continue;
       const data = { ...doc };
-      const old = current[collection]?.[id]?.photoId;
-      // Fehlt das Foto in der Datei, bleibt ein vorhandenes stehen.
-      if ("photoId" in data) data.photoId = map.get(data.photoId) || old || null;
-      if (old && old !== data.photoId) replaced.push(old);
+      for (const key of ["photoId", "shopId"]) {
+        const old = current[collection]?.[id]?.[key];
+        // Fehlt das Foto in der Datei, bleibt ein vorhandenes stehen.
+        if (key in data) data[key] = map.get(data[key]) || old || null;
+        if (old && old !== data[key]) replaced.push(old);
+      }
       ops.push({ type: "set", collection, id, data });
     }
   }

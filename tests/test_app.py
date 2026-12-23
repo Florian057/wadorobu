@@ -36,7 +36,7 @@ class Server:
 
 @pytest.fixture(autouse=True)
 def no_claude(monkeypatch):
-    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WADOROBU_CLAUDE"):
+    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WADOROBU_CLAUDE", "GEMINI_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("WADOROBU_YOLO", "/gibt/es/nicht.pt")
     monkeypatch.setattr("server.match.MODEL", Path("/gibt/es/nicht"))
@@ -103,7 +103,7 @@ def welcome(page, url):
     page.get_by_label("Erster Standort").fill("Wohnung")
     page.get_by_label("Zweiter Standort").fill("Elternhaus")
     page.get_by_role("button", name="Loslegen").click()
-    expect(page.get_by_role("region", name="Dein Look")).to_be_visible()
+    expect(page.get_by_role("heading", name="Drip")).to_be_visible()
     tab(page, "Schrank")
     expect(page.get_by_role("heading", name="Kleiderschrank")).to_be_visible()
 
@@ -125,6 +125,13 @@ def add(page, name, category=None, hockey=None, location="Wohnung", number=None)
         if number:
             d.get_by_label("Nummer").fill(number)
     d.get_by_role("button", name="Speichern").click()
+
+
+def folder(page, name):
+    page.locator(f'[data-folder="{name}"]').click()
+    expect(page.locator(".folder-open .grid")).to_be_visible()
+    page.wait_for_timeout(400)      # Ordner ist aufgegangen
+    return page.locator(".folder-open")
 
 
 def tab(page, name):
@@ -154,7 +161,7 @@ def test_standalone_flow(page, server, photos, tmp_path):
     fill_wardrobe(page, photos)
     no_overflow(page)
     shot(page, "schrank")
-    size = page.evaluate("async () => { const i = document.querySelector('.grid img'); await i.decode(); return Math.max(i.naturalWidth, i.naturalHeight) }")
+    size = page.evaluate("async () => { const i = document.querySelector('.folder img'); await i.decode(); return Math.max(i.naturalWidth, i.naturalHeight) }")
     assert size == 1200
 
     tab(page, "Sport")
@@ -201,13 +208,15 @@ def test_standalone_flow(page, server, photos, tmp_path):
 
     # Bearbeiten und Detail
     tab(page, "Schrank")
-    page.get_by_role("button", name="Hellblaues Hemd").click()
+    folder(page, "Oberteil").get_by_role("button", name="Hellblaues Hemd").click()
     expect(page.get_by_text("1-mal getragen, zuletzt: Heute")).to_be_visible()
     shot(page, "sheet-detail")
     page.get_by_text("Bearbeiten", exact=True).click()
-    page.get_by_role("dialog").get_by_label("Name").fill("Oxfordhemd")
+    page.get_by_role("dialog").last.get_by_label("Name").fill("Oxfordhemd")
     page.get_by_role("button", name="Änderungen speichern").click()
     expect(page.get_by_role("button", name="Oxfordhemd")).to_be_visible()
+    page.locator(".folder-open").get_by_role("button", name="Schließen").click()
+    expect(page.locator(".folder-open")).to_have_count(0)
     page.get_by_label("Suchen").fill("stutzen")
     expect(page.locator(".tile")).to_have_count(1)
 
@@ -235,13 +244,14 @@ def test_standalone_flow(page, server, photos, tmp_path):
     pick_files(page, "Export importieren", [export])
     tab(page, "Schrank")
     expect(page.get_by_text("4 Teile an 2 Standorten")).to_be_visible()
-    page.wait_for_function("[...document.querySelectorAll('.grid img')].length === 4 && [...document.querySelectorAll('.grid img')].every(i => i.naturalWidth > 0)")
+    page.wait_for_function("[...document.querySelectorAll('.folder img')].length === 4 && [...document.querySelectorAll('.folder img')].every(i => i.naturalWidth > 0)")
 
     # Das Hemdfoto gehört auch zum Outfit und bleibt deshalb liegen
-    page.get_by_role("button", name="Oxfordhemd").click()
+    folder(page, "Oberteil").get_by_role("button", name="Oxfordhemd").click()
     page.get_by_role("button", name="Teil löschen").click()
     page.get_by_role("button", name="Löschen", exact=True).click()
     expect(page.get_by_text("3 Teile an 2 Standorten")).to_be_visible()
+    expect(page.locator(".folder-open")).to_have_count(0)       # leerer Ordner schließt sich
     page.wait_for_timeout(200)
     assert len(list((tmp_path / "zwei/photos").glob("*.webp"))) == 4
 
@@ -340,9 +350,11 @@ def test_old_styles_are_translated(page, tmp_path):
         {"type": "set", "collection": "outfits", "id": "o", "data": {"date": "2026-12-01", "style": "Schick", "itemIds": ["a"]}}])
     s = Server(tmp_path / "data")
     page.goto(s.url + "/#schrank")
-    page.get_by_role("button", name="Cardigan").click()
-    expect(page.get_by_role("dialog").get_by_text("Casual", exact=True).first).to_be_visible()
-    page.get_by_role("button", name="Schließen").click()
+    folder(page, "Sonstiges").get_by_role("button", name="Cardigan").click()
+    expect(page.get_by_role("dialog").last.get_by_text("Casual", exact=True).first).to_be_visible()
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog")).to_have_count(0)
     tab(page, "Outfits")
     expect(page.get_by_text("Business, 100 %")).to_be_visible()
     s.stop()
@@ -398,8 +410,10 @@ def test_avatar_front_page(page, tmp_path):
     s = Server(tmp_path / "data")
     page.goto(s.url)
     # Nur Styles, für die am Standort etwas liegt
-    expect(page.locator(".slide h1")).to_have_text(["Casual", "Business", "Performative"])
-    expect(page.locator(".slide")).to_have_count(4)     # dazu der eigene Look ohne Schriftzug
+    hint = lambda name: page.get_by_role("group", name="Vorschlag für").get_by_role("button", name=name)
+    expect(hint("Casual")).to_be_enabled()
+    expect(hint("Sport")).to_be_disabled()
+    expect(page.locator(".slide")).to_have_count(1)
     expect(page.locator("#mini svg")).to_be_visible()
     expect(page.get_by_text("In Wohnung hast du dafür noch nichts. Woanders liegt 1 Teil dafür.")).to_be_visible()
     for w in (360, 390):
@@ -408,21 +422,17 @@ def test_avatar_front_page(page, tmp_path):
         assert page.evaluate("[...document.querySelectorAll('.slide h1')].every(h => h.scrollWidth <= h.clientWidth)")
     page.set_viewport_size({"width": 390, "height": 844})
     if SHOTS:
-        for n in range(4):
-            page.evaluate(f"document.querySelector('.reel').scrollTo({{left: {n} * innerWidth, behavior: 'instant'}})")
-            shot(page, f"sheet-start-{n}")
+        shot(page, "sheet-start-0")
 
-    # Wischen, anderer Vorschlag, anziehen
-    page.evaluate("document.querySelector('.reel').scrollTo({left: innerWidth, behavior: 'instant'})")
-    page.get_by_role("button", name="Vorheriger Look").click()
-    casual = page.get_by_role("region", name="Casual")
-    before = casual.locator("p").inner_text()
-    casual.get_by_role("button", name="Anderer Vorschlag").click()
-    expect(casual.locator("p")).not_to_have_text(before)
-    business = page.get_by_role("region", name="Business")
-    page.evaluate("document.querySelector('.reel').scrollTo({left: innerWidth, behavior: 'instant'})")
-    business.get_by_role("button", name="Anziehen").click()
-    expect(business.get_by_role("button", name="Trägt dein Avatar")).to_be_disabled()
+    # Vorschläge: noch mal tippen zeigt den nächsten
+    worn = page.locator(".caption p")
+    hint("Casual").click()
+    before = worn.inner_text()
+    hint("Casual").click()
+    expect(worn).not_to_have_text(before)
+    hint("Business").click()
+    expect(worn).to_contain_text("Graue Stoffhose")
+    expect(hint("Business")).to_have_attribute("aria-pressed", "true")
 
     # Einzelnes Teil wechseln, Standort beachten, Avatar ändern
     page.get_by_role("button", name="Unten: weiter").click()
@@ -441,7 +451,8 @@ def test_avatar_front_page(page, tmp_path):
     shot(page, "start-ganz")
     page.get_by_label("Du bist in").select_option(label="Elternhaus")
     expect(page.locator(".worn").nth(2)).to_have_text("Laufshirt")   # zieht an, was hier liegt
-    expect(page.locator(".slide h1")).to_have_text(["Sport"])
+    expect(hint("Sport")).to_be_enabled()
+    expect(hint("Casual")).to_be_disabled()
 
     page.get_by_label("Du bist in").select_option(label="Wohnung")
     expect(page.locator(".worn").nth(3)).to_have_text(pants)          # alter Look ist wieder da
@@ -461,7 +472,6 @@ def test_avatar_front_page(page, tmp_path):
         page.get_by_label("Du bist in").select_option(label="Wohnung")
         page.evaluate("scrollTo(0, 0)")
         page.set_viewport_size({"width": 1280, "height": 800})
-        page.evaluate("document.querySelector('.reel').scrollTo({left: 2 * innerWidth, behavior: 'instant'})")
         shot(page, "sheet-start-desktop")
     s.stop()
 
@@ -477,7 +487,7 @@ def test_location_picks_the_wardrobe(browser, tmp_path):
     ctx.set_default_timeout(6000)
     page = ctx.new_page()
     page.goto(s.url)
-    place, heads = page.get_by_label("Du bist in"), page.locator(".slide h1")
+    place, heads = page.get_by_label("Du bist in"), page.get_by_role("group", name="Vorschlag für").locator("button:enabled")
     expect(heads).to_have_text(["Casual"])
 
     # Beide Orte einmal zuordnen
@@ -525,6 +535,7 @@ def test_yolo_parts(page, server, photos, monkeypatch):
     found = [shirt, pants]
     monkeypatch.setattr(detect, "enabled", lambda: True)
     monkeypatch.setattr(detect, "detect", lambda photo: found)
+    monkeypatch.setattr("server.skin.enabled", lambda: False)
     welcome(page, server.url)
     pick_files(page, "Teile fotografieren", photos[:1])
     d = page.get_by_role("dialog")
@@ -539,7 +550,7 @@ def test_yolo_parts(page, server, photos, monkeypatch):
     d.get_by_role("button", name="Speichern", exact=True).click()
     expect(page.get_by_text("2 Teile an 2 Standorten")).to_be_visible()
     # Jedes Teil hat seinen eigenen Ausschnitt, nicht das ganze Foto
-    sizes = page.evaluate("Promise.all([...document.querySelectorAll('.tile img')].map(async i => { await i.decode(); return i.naturalWidth + 'x' + i.naturalHeight }))")
+    sizes = page.evaluate("Promise.all([...document.querySelectorAll('.folder img')].map(async i => { await i.decode(); return i.naturalWidth + 'x' + i.naturalHeight }))")
     assert len(set(sizes)) == 2
 
     found.append(part("Rote Schuhe", "Schuhe", "Rot", [.3, .9, .5, 1]))
@@ -561,9 +572,11 @@ def test_amounts_and_lean_outfits(page, server, photos, tmp_path):
     pick_files(page, "Teile fotografieren", photos[2:3])
     d = page.get_by_role("dialog")
     d.get_by_label("Anzahl gleicher Teile").fill("5")
-    add(page, "Boxershorts", "Hose")
+    add(page, "Boxershorts", "Unterhose")
     expect(page.get_by_text("5 Teile an 2 Standorten")).to_be_visible()
-    expect(page.locator(".tag")).to_have_text("Wohnung · 5×")
+    expect(folder(page, "Unterhose").locator(".tag")).to_have_text("Wohnung · 5×")
+    page.keyboard.press("Escape")
+    expect(page.locator(".folder-open")).to_have_count(0)
 
     # Drei von fünf einpacken, das Teil steht danach an beiden Orten
     tab(page, "Umziehen")
@@ -576,23 +589,30 @@ def test_amounts_and_lean_outfits(page, server, photos, tmp_path):
     expect(page.get_by_text("Wohnung 2×, Elternhaus 3×").or_(page.get_by_text("Elternhaus 3×, Wohnung 2×"))).to_be_visible()
     no_overflow(page)
     tab(page, "Schrank")
-    expect(page.locator(".tag")).to_have_text(["Wohnung · 2×", "Elternhaus · 3×"])
+    page.get_by_label("Standort", exact=True).select_option(label="Elternhaus")
+    expect(page.locator(".folder .where")).to_have_text("3 Teile")
+    page.get_by_label("Standort", exact=True).select_option(label="Alle Standorte")
+    expect(folder(page, "Unterhose").locator(".tag")).to_have_text("Elternhaus 3×, Wohnung 2×")
     assert len(list((tmp_path / "data/photos").iterdir())) == 1
 
     # Aus dem Detail eins zurück, dann beides rückgängig
     page.locator(".tile").first.click()
-    d.get_by_label("Von wo?").select_option(label="Elternhaus (3×)")
-    d.get_by_label("Wie viele?").fill("1")
+    d.last.get_by_label("Von wo?").select_option(label="Elternhaus (3×)")
+    d.last.get_by_label("Wie viele?").fill("1")
     shot(page, "sheet-anzahl")
-    d.get_by_role("button", name="Nach Wohnung").click()
-    expect(page.locator(".tag")).to_have_text(["Wohnung · 3×", "Elternhaus · 2×"])
+    d.last.get_by_role("button", name="Nach Wohnung").click()
+    expect(page.locator(".tag")).to_have_text("Wohnung 3×, Elternhaus 2×")
+    page.keyboard.press("Escape")
+    expect(page.locator(".folder-open")).to_have_count(0)
     tab(page, "Umziehen")
     page.get_by_role("button", name="Rückgängig").click()
     expect(page.locator(".list b", has_text="nach")).to_have_count(1)
     page.get_by_role("button", name="Rückgängig").click()
     expect(page.get_by_text("Noch keine.")).to_be_visible()
     tab(page, "Schrank")
-    expect(page.locator(".tag")).to_have_text("Wohnung · 5×")
+    expect(folder(page, "Unterhose").locator(".tag")).to_have_text("Wohnung · 5×")
+    page.keyboard.press("Escape")
+    expect(page.locator(".folder-open")).to_have_count(0)
 
     # Outfit fotografieren, nur die Teile behalten
     tab(page, "Outfits")
@@ -636,7 +656,8 @@ def test_recognise_and_learn(page, server, photos, monkeypatch):
         page.get_by_role("button", name="Ohne Foto").click()
         page.get_by_role("dialog").get_by_label("Farbe").select_option("Schwarz")
         add(page, name, "Oberteil")
-        expect(page.get_by_role("button", name=name)).to_be_visible()
+        expect(page.locator("#toast")).to_contain_text("1 Teil hinzugefügt")
+        expect(page.get_by_role("dialog")).to_have_count(0)
     ids = page.evaluate("fetch('/api/data').then(r => r.json()).then(d => Object.fromEntries(Object.entries(d.items).map(([id, i]) => [i.name, id])))")
     scores, learned = {ids["Bandshirt"]: .82, ids["Basicshirt"]: .55}, []
     part = {"name": "Schwarzes T-Shirt", "category": "Oberteil", "color": "Schwarz", "styles": ["Casual"], "hockeyType": "", "number": "", "confidence": .9, "box": [.1, .1, .9, .9], "scores": scores}
@@ -695,3 +716,84 @@ def test_running_shoes(page, server, tmp_path):
     d.get_by_role("button", name="Änderungen speichern").click()
     expect(running.get_by_text("Laufschuhe in Wohnung", exact=True)).to_be_visible()
     assert store.all()["items"]["alt"]["sport"] is None
+
+
+def test_shop_mode(page, server, photos, monkeypatch, tmp_path):
+    welcome(page, server.url)
+    pick_files(page, "Teile fotografieren", photos[:1])
+    add(page, "Trikot", "Oberteil")
+    mode = page.locator("#mode")
+    expect(mode.get_by_role("button", name="Shop")).to_have_attribute("aria-pressed", "true")
+    mode.get_by_role("button", name="Shop").click()
+    expect(page.get_by_text("Noch keine Shop-Bilder")).to_be_visible()
+    folder(page, "Oberteil").get_by_role("button", name="Trikot").click()
+    d = page.get_by_role("dialog", name="Trikot")
+    make = d.get_by_role("button", name="Shop-Bild erstellen")
+    expect(make).to_be_hidden()
+    d.get_by_text("Bearbeiten", exact=True).click()
+    expect(make).to_be_disabled()
+    expect(d.get_by_text("Noch nicht eingerichtet")).to_be_visible()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setattr("server.shop.create", lambda kind, sent: photos[1 if kind == "items" else 2].read_bytes())
+    page.reload()
+    first = page.locator(".folder img").first
+    own = first.get_attribute("src")
+    folder(page, "Oberteil").get_by_role("button", name="Trikot").click()
+    d.get_by_text("Bearbeiten", exact=True).click()
+    make.click()
+    expect(d.locator(".big.shop img")).to_be_visible()
+    shot(page, "sheet-shop")
+    d.get_by_role("button", name="Schließen").click()
+    page.locator(".folder-open").get_by_role("button", name="Schließen").click()
+    expect(page.locator(".folder .pic.shop")).to_have_count(1)
+    assert first.get_attribute("src") != own
+    no_overflow(page)
+    shot(page, "schrank-shop")
+    mode.get_by_role("button", name="IRL").click()
+    expect(page.locator(".folder .pic.shop")).to_have_count(0)
+    assert first.get_attribute("src") == own
+    page.reload()
+    expect(mode.get_by_role("button", name="IRL")).to_have_attribute("aria-pressed", "true")
+    assert first.get_attribute("src") == own
+
+    # Outfit ohne Foto: IRL zeigt den Avatar, Shop das erstellte Bild, auch nach dem Speichern
+    tab(page, "Outfits")
+    page.get_by_role("button", name="Ohne Foto").click()
+    o = page.get_by_role("dialog")
+    o.get_by_role("button", name="Trikot").click()
+    o.get_by_role("button", name="Speichern").click()
+    page.locator(".day").click()
+    o.get_by_role("button", name="Shop-Bild erstellen").click()
+    expect(o.locator(".big.shop img")).to_be_visible()
+    o.get_by_role("button", name="Speichern").click()
+    expect(page.locator(".day .pic.shop")).to_have_count(1)
+    mode.get_by_role("button", name="IRL").click()
+    expect(page.locator(".day .avatar")).to_have_count(1)
+
+    # Export und Import nehmen die Shop-Bilder mit
+    page.get_by_role("button", name="Einstellungen").click()
+    page.get_by_role("button", name="Export erstellen").click()
+    expect(page.get_by_text("3 Fotos, ")).to_be_visible()
+    with page.expect_download() as dl:
+        page.get_by_role("button", name="Datei speichern").click()
+    dl.value.save_as(tmp_path / "export.json")
+    other = Server(tmp_path / "anders")
+    page.goto(other.url)
+    pick_files(page, "Export importieren", [tmp_path / "export.json"])
+    tab(page, "Outfits")
+    mode.get_by_role("button", name="Shop").click()
+    expect(page.locator(".day .pic.shop")).to_have_count(1)
+    page.goto("about:blank")
+    other.stop()
+    page.goto(server.url + "/#schrank")
+
+    # Neues Foto: Das alte Shop-Bild passt nicht mehr und verschwindet
+    folder(page, "Oberteil").get_by_role("button", name="Trikot").click()
+    with page.expect_file_chooser() as fc:
+        d.get_by_role("button", name="Foto ersetzen").click()
+    fc.value.set_files(str(photos[3]))
+    expect(page.get_by_text("Foto ersetzt")).to_be_visible()
+    docs = page.evaluate("fetch('/api/data').then(r => r.json())")
+    assert [i["shopId"] for i in docs["items"].values()] == [None]
+    assert page.evaluate("fetch('/api/storage').then(r => r.json())")["photos"] == 2

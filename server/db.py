@@ -150,8 +150,9 @@ class Store:
 
     def used_photos(self) -> set[str]:
         with self._connect() as con:
-            return {row[0] for row in con.execute(
-                "SELECT DISTINCT json_extract(body, '$.photoId') FROM docs WHERE collection IN ('items', 'outfits')") if row[0]}
+            return {photo for row in con.execute(
+                "SELECT json_extract(body, '$.photoId'), json_extract(body, '$.shopId') FROM docs"
+                " WHERE collection IN ('items', 'outfits')") for photo in row if photo}
 
     def delete_photo(self, photo_id: str) -> None:
         path = self.photo_path(photo_id)

@@ -15,6 +15,12 @@ from server.main import create_app
 JPEG = b"\xff\xd8\xff\xe0" + b"x" * 50
 
 
+def picture(color):
+    out = io.BytesIO()
+    Image.new("RGB", (60, 80), color).save(out, "JPEG")
+    return out.getvalue()
+
+
 def client(tmp_path, password=None):
     return TestClient(create_app(tmp_path, password), base_url="http://localhost")
 
@@ -29,7 +35,7 @@ def op(kind, coll, id, data=None):
 
 @pytest.fixture(autouse=True)
 def no_claude(monkeypatch):
-    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WADOROBU_CLAUDE"):
+    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WADOROBU_CLAUDE", "GEMINI_API_KEY"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("WADOROBU_YOLO", "/gibt/es/nicht.pt")     # nie das echte Modell
 
@@ -191,3 +197,70 @@ def test_match_learns_and_forgets(tmp_path, monkeypatch):
     assert store.learned() == 0
     commit(c, op("delete", "items", "red"))
     assert set(seen("red")["parts"][0]["scores"]) == {"blue"}
+
+
+def test_skin_shows_the_cloth(tmp_path, monkeypatch):
+    """Streifenpulli auf Holzboden: Im Stoff sind die Streifen, aber nichts vom Boden."""
+    pytest.importorskip("cv2")
+    from server import skin
+    image = Image.new("RGB", (400, 500), "#b07040")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([60, 100, 340, 200], fill="#1f4fa8")
+    draw.rectangle([120, 100, 280, 420], fill="#1f4fa8")
+    for y in range(130, 420, 60):
+        draw.rectangle([120, y, 280, y + 20], fill="#ffffff")
+    mask = np.zeros((500, 400), bool)
+    mask[95:425, 110:290] = mask[95:205, 55:345] = True
+    monkeypatch.setattr(skin.detect, "enabled", lambda: True)
+    monkeypatch.setattr(skin.detect, "find", lambda im: [{"label": "sweater", "box": [.13, .19, .87, .85], "outlined": True, "mask": mask}])
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=92)
+    c = client(tmp_path)
+    pid = c.post("/api/photos", content=out.getvalue(), headers={"content-type": "image/jpeg"}).json()["id"]
+    r = c.get(f"/api/photos/{pid}/skin/layer")
+    cloth = np.asarray(Image.open(io.BytesIO(r.content)).convert("RGB")).astype(int)
+    assert cloth.shape == (236, 180, 3) and len(r.content) < 20000
+    assert ((cloth[..., 0] - cloth[..., 2]) > 40).mean() < .02      # kein Holz
+    assert (cloth.min(2) > 200).mean() > .15 and ((cloth[..., 2] - cloth[..., 0]) > 80).mean() > .3
+    # Freigestellt: gerade gerückt, Ecken durchsichtig, Teil deckend
+    r = c.get(f"/api/photos/{pid}/shop/top")
+    cut = Image.open(io.BytesIO(r.content))
+    alpha = np.asarray(cut.getchannel("A"))
+    assert cut.mode == "RGBA" and alpha[-1, 0] == 0 and alpha[alpha.shape[0] // 2, alpha.shape[1] // 2] == 255
+    turned = np.asarray(Image.fromarray(mask).rotate(-12))
+    assert skin._tilt(mask.astype(np.uint8)) == 0 and abs(skin._tilt(turned.astype(np.uint8)) - 12) <= 2
+    assert c.get(f"/api/photos/{pid}/skin/shoes").status_code == 404
+    # Leeres Foto: durchsichtig statt Fehler
+    monkeypatch.setattr(skin, "fabric", lambda path, slot: None)
+    assert Image.open(io.BytesIO(c.get(f"/api/photos/{pid}/skin/cap").content)).size == (1, 1)
+    assert c.get(f"/api/photos/{'0' * 32}/skin/cap").status_code == 404
+    assert c.get(f"/api/photos/{pid}/skin/hut").status_code == 422
+
+
+def test_shop_photo(tmp_path, monkeypatch):
+    from server import shop
+    c = client(tmp_path)
+    pid = c.post("/api/photos", content=picture("red"), headers={"content-type": "image/jpeg"}).json()["id"]
+    commit(c, op("set", "items", "a", {"name": "Hemd", "photoId": pid}), op("set", "items", "b", {"name": "Ohne Foto"}),
+           op("set", "outfits", "o", {"date": "2026-01-01", "itemIds": ["a", "b", "weg"]}))
+    ask = lambda kind, id: c.post("/api/shop", json={"kind": kind, "id": id})
+    assert c.get("/api/session").json()["shop"] is False and ask("items", "a").status_code == 503
+    # Schlüssel da, Aufruf noch nicht eingebaut: verständliche Meldung statt Absturz
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    assert c.get("/api/session").json()["shop"] is True
+    r = ask("items", "a")
+    assert r.status_code == 502 and "noch nicht eingebaut" in r.json()["detail"]
+    seen = []
+    monkeypatch.setattr(shop, "create", lambda kind, photos: seen.append((kind, photos)) or picture("blue"))
+    made = ask("items", "a").json()["id"]
+    assert ask("outfits", "o").json()["id"] == made      # Outfit ohne Foto: die Fotos seiner Teile
+    assert [(k, len(p), p[0][:3]) for k, p in seen] == [("items", 1, b"\xff\xd8\xff"), ("outfits", 1, b"\xff\xd8\xff")]
+    assert ask("items", "b").status_code == 422 and ask("items", "weg").status_code == 404
+    # Eine fremde Seite kann ohne JSON-Kopf keine Kosten auslösen
+    assert c.post("/api/shop", content=b'{"kind":"items","id":"a"}', headers={"content-type": "text/plain"}).status_code == 422
+    commit(c, op("patch", "items", "a", {"shopId": made}))
+    c.delete(f"/api/photos/{made}")
+    assert c.get(f"/api/photos/{made}").status_code == 200      # wird gebraucht
+    commit(c, op("patch", "items", "a", {"shopId": None}))
+    c.delete(f"/api/photos/{made}")
+    assert c.get(f"/api/photos/{made}").status_code == 404 and c.get(f"/api/photos/{pid}").status_code == 200

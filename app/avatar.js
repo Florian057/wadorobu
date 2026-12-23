@@ -11,6 +11,7 @@ const FACE = {
 };
 const DEFAULT_FACE = { skin: "Warm", hairColor: "Dunkelbraun", hair: "Kurz", beard: "Ohne", glasses: "Visier" };
 
+// null: Der Avatar zeigt es nicht, zum Beispiel Unterhosen. Dann taucht es auch in keinem Vorschlag auf.
 function slotOf(i) {
   const n = i.name.toLowerCase();
   if (i.hockey) return { Trikot: "top", Hose: "bottom", Stutzen: "socks", Schuhe: "shoes" }[i.hockey.type] || null;
@@ -27,7 +28,7 @@ function slotOf(i) {
 // `look` ist {slot: Teil}, `colors` die Farbtabelle der App. In die Zeichnung gelangen nur feste Farben und geprüfte Ziffern.
 
 let avatarCount = 0;
-function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar" } = {}) {
+function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar", photoOf = () => null } = {}) {
   const f = { ...DEFAULT_FACE };
   for (const k in FACE) if (Object.hasOwn(FACE[k].values, face?.[k] ?? "")) f[k] = face[k];
   const id = "av" + ++avatarCount;
@@ -36,16 +37,26 @@ function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar" } 
   const has = (i, re) => re.test(i.name.toLowerCase());
   const EDGE = "rgba(10,14,30,.35)", FOLD = 'fill="none" stroke="rgba(10,14,30,.28)" stroke-width="1.1" stroke-linecap="round"';
   // Jede Fläche bekommt Licht von links und Schatten rechts, dadurch wirkt sie plastisch statt gezeichnet.
-  const shape = (d, c) => `<path d="${d}" fill="${c}" stroke="${EDGE}" stroke-width=".7" stroke-linejoin="round"/><path d="${d}" fill="url(#${id}v)"/>`;
-  const limb = (d, w, c, cap = "butt") => [[w + 1, "#5b6172", 1, 0], [w, c, 1, 0], [w * .3, "#0a0e1e", .16, w * .33], [w * .16, "#fff", .3, -w * .2]]
+  // `t` ist ein Stoff aus dem Foto. Er liegt über der Farbe, die bleibt sichtbar, bis er geladen ist.
+  const shape = (d, c, t) => `<path d="${d}" fill="${c}" stroke="${EDGE}" stroke-width=".7" stroke-linejoin="round"/>${t ? `<path d="${d}" fill="${t}"/>` : ""}<path d="${d}" fill="url(#${id}v)"${t ? ' opacity=".6"' : ""}/>`;
+  let defs = "";
+  const skinOf = (i, slot) => i?.photoId ? photoOf(i, slot) : null;
+  // Legt das Bild auf das Rechteck x, y, w, h. `tile` wiederholt nur einen Streifen aus der Mitte, für die Ärmel.
+  const fabric = (url, x, y, w, h, tile = 0) => {
+    if (!url) return "";
+    const key = `${id}t${defs.length}`, wide = tile ? tile * 3 : w;
+    defs += `<pattern id="${key}" patternUnits="userSpaceOnUse" x="${x}" y="${y}" width="${tile || w}" height="${h}"><image href="${url}" x="${tile ? -tile : 0}" width="${wide}" height="${h}" preserveAspectRatio="none"/></pattern>`;
+    return `url(#${key})`;
+  };
+  const limb = (d, w, c, cap = "butt", t = "") => [[w + 1, "#5b6172", 1, 0], [w, c, 1, 0], ...(t ? [[w, t, 1, 0]] : []), [w * .3, "#0a0e1e", .16, w * .33], [w * .16, "#fff", .3, -w * .2]]
     .map(([width, color, alpha, x]) => `<path d="${d}" fill="none" stroke="${color}" stroke-opacity="${alpha}" stroke-width="${width}" stroke-linecap="${x ? "butt" : cap}"${x ? ` transform="translate(${x} 0)"` : ""}/>`).join("");
   // Arm mit schmalem Handgelenk und Hand. Der rechte ist gespiegelt.
   const arm = shape("M61 140 C54 166 49 196 49 230 L48 246 Q49 258 55 259 Q60 256 60 244 L61 230 C64 200 69 172 77 146 Z", skin)
     + `<path d="M49 226 H61" stroke="#2a3150" stroke-width="4"/><path d="M49 226 H61" stroke="#a9d4ff" stroke-width="1.6"/>`;
-  const sleeves = (c, long, w) => long
-    ? limb("M70 137 C58 168 54 194 56 226", w - 4, c) + limb("M130 137 C142 168 146 194 144 226", w - 4, c)
-    : limb("M70 137 C65 150 61 162 59 175", w - 2, c) + limb("M130 137 C135 150 139 162 141 175", w - 2, c);
-  const torso = (c, hem = 232) => shape(`M82 119 Q100 131 118 119 L143 129 L134 172 L134 ${hem} H66 L66 172 L57 129 Z`, c);
+  const sleeves = (c, long, w, t) => long
+    ? limb("M70 137 C58 168 54 194 56 226", w - 4, c, "butt", t) + limb("M130 137 C142 168 146 194 144 226", w - 4, c, "butt", t)
+    : limb("M70 137 C65 150 61 162 59 175", w - 2, c, "butt", t) + limb("M130 137 C135 150 139 162 141 175", w - 2, c, "butt", t);
+  const torso = (c, hem = 232, t) => shape(`M82 119 Q100 131 118 119 L143 129 L134 172 L134 ${hem} H66 L66 172 L57 129 Z`, c, t);
   const legs = "M86 232 L83 384", legsR = "M114 232 L117 384";
   let out = "", back = "";
 
@@ -56,7 +67,7 @@ function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar" } 
 
   // Körper
   out += limb(legs, 21, skin) + limb(legsR, 21, skin) + arm + `<g transform="translate(200 0) scale(-1 1)">${arm}</g>`;
-  out += shape("M91 92 H109 V122 Q100 132 91 122 Z", skin) + `<path d="M91 113 Q100 118 109 113" fill="none" stroke="#2a3150" stroke-width="4"/><path d="M91 113 Q100 118 109 113" fill="none" stroke="#a9d4ff" stroke-width="1.6"/>`;
+  out += shape("M91 92 H109 V122 Q100 132 91 122 Z", skin) + `<path d="M92 108 Q100 114 108 108" fill="none" stroke="${EDGE}" stroke-width=".9"/>`;
   const { top, layer, bottom, socks, shoes, acc } = look;
 
   if (socks) {
@@ -77,33 +88,36 @@ function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar" } 
   // Unten. Ohne Hose trägt der Avatar graue Shorts, damit er nie nackt ist.
   const b = bottom || { name: "short", category: "Hose", color: "Grau", none: true };
   const dress = b.category === "Kleid & Rock" && has(b, /kleid|dress/) ;
+  const denim = dress || b.category === "Kleid & Rock" ? "" : fabric(skinOf(bottom, "bottom"), 50, 220, 100, has(b, /short|kurz|bermuda/) || b.hockey ? 76 : 172);
   if (b.category === "Kleid & Rock") out += shape(dress ? "M66 205 H134 L156 318 H44 Z" : "M66 218 H134 L150 302 H50 Z", col(b)) + `<path d="M84 240 L76 296 M116 240 L124 296" ${FOLD}/>`;
-  else if (b.hockey || has(b, /short|kurz|bermuda/)) out += shape("M65 222 H135 L141 294 H104 L100 254 L96 294 H59 Z", col(b)) + `<path d="M100 226 V254" ${FOLD}/>`;
-  else if (has(b, /weit|wide|baggy|marlene|cargo/)) out += shape("M65 222 H135 L148 392 H105 L100 258 L95 392 H52 Z", col(b)) + `<path d="M100 226 V258 M76 260 L72 380 M124 260 L128 380" ${FOLD}/>`;
-  else out += shape("M65 222 H135 L133 388 H104 L100 258 L96 388 H67 Z", col(b)) + `<path d="M100 226 V258 M82 300 l8 4 M118 300 l-8 4" ${FOLD}/>`;
+  else if (b.hockey || has(b, /short|kurz|bermuda/)) out += shape("M65 222 H135 L141 294 H104 L100 254 L96 294 H59 Z", col(b), denim) + `<path d="M100 226 V254" ${FOLD}/>`;
+  else if (has(b, /weit|wide|baggy|marlene|cargo/)) out += shape("M65 222 H135 L148 392 H105 L100 258 L95 392 H52 Z", col(b), denim) + `<path d="M100 226 V258${denim ? "" : " M76 260 L72 380 M124 260 L128 380"}" ${FOLD}/>`;
+  else out += shape("M65 222 H135 L133 388 H104 L100 258 L96 388 H67 Z", col(b), denim) + `<path d="M100 226 V258 M82 300 l8 4 M118 300 l-8 4" ${FOLD}/>`;
 
   // Oberteil
   const t = top || (dress ? { ...b, name: "" } : { name: "", color: layer ? "Weiß" : "Grau" });
   const shirt = has(t, /hemd|bluse|oxford|polo/) && !has(t, /t-shirt/);
-  out += sleeves(col(t), has(t, /hemd|bluse|oxford|lang/) && !has(t, /kurz|t-shirt|unterhemd/), 25) + torso(col(t), dress && !top ? 214 : 232);
-  if (shirt) out += `<path d="M100 128 V230" ${FOLD}/>` + shape("M84 118 L100 131 L90 141 L78 124 Z", col(t)) + shape("M116 118 L100 131 L110 141 L122 124 Z", col(t))
+  const topUrl = skinOf(top, "top"), topCloth = fabric(topUrl, 57, 118, 86, 116);
+  out += sleeves(col(t), has(t, /hemd|bluse|oxford|lang|sleeve|fleece/) && !has(t, /kurz|t-shirt|unterhemd|sleeveless/), 25, fabric(topUrl, 45, 130, 0, 104, 40)) + torso(col(t), dress && !top ? 214 : 232, topCloth);
+  if (shirt && !topCloth) out += `<path d="M100 128 V230" ${FOLD}/>` + shape("M84 118 L100 131 L90 141 L78 124 Z", col(t)) + shape("M116 118 L100 131 L110 141 L122 124 Z", col(t))
     + [150, 172, 194].map(y => `<circle cx="103" cy="${y}" r="1.600" fill="rgba(0,0,0,.45)"/>`).join("");
   const number = /^\d{1,4}$/.test(t.hockey?.number || "") ? t.hockey.number : "";
-  if (t.hockey) out += `<path d="M61 134 L66 170 M139 134 L134 170" stroke="#fff" stroke-width="4" opacity=".85"/>`
+  if (t.hockey && !topCloth) out += `<path d="M61 134 L66 170 M139 134 L134 170" stroke="#fff" stroke-width="4" opacity=".85"/>`
     + (number ? `<text x="100" y="188" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="700" font-size="36" fill="${["Weiß", "Gelb", "Beige", "Hellblau", "Rosa"].includes(t.color) ? "#1b1b1b" : "#fff"}">${number}</text>` : "");
 
   // Drüber
   if (layer) {
     const c = col(layer), blazer = has(layer, /blazer|sakko/), hood = has(layer, /hoodie|kapuze/);
-    out += sleeves(c, !has(layer, /weste/), 29);
+    const layerUrl = skinOf(layer, "layer"), cloth = hem => fabric(layerUrl, 57, 118, 86, hem - 116);
+    out += sleeves(c, !has(layer, /weste/), 29, fabric(layerUrl, 45, 130, 0, 100, 40));
     if (layer.category === "Jacke" || blazer || has(layer, /cardigan|strickjacke|jacke|weste|zip/)) {
       const hem = has(layer, /mantel|parka/) ? 306 : 240;
-      out += shape(`M82 118 L59 130 L62 170 L60 ${hem} H91 L93 176 Z`, c) + shape(`M118 118 L141 130 L138 170 L140 ${hem} H109 L107 176 Z`, c);
+      out += shape(`M82 118 L59 130 L62 170 L60 ${hem} H91 L93 176 Z`, c, cloth(hem)) + shape(`M118 118 L141 130 L138 170 L140 ${hem} H109 L107 176 Z`, c, cloth(hem));
       if (blazer || hem > 240) out += shape("M82 118 L74 142 L82 146 L93 178 Z", c) + shape("M118 118 L126 142 L118 146 L107 178 Z", c);
       else out += [186, 204, 222].map(y => `<circle cx="87" cy="${y}" r="2" fill="rgba(0,0,0,.4)"/>`).join("");
     } else {
-      out += shape("M80 118 Q100 134 120 118 L142 130 L137 170 L138 240 H62 L63 170 L58 130 Z", c) + `<path d="M63 232 H137" ${FOLD}/>`;
-      if (hood) out += shape("M76 122 Q100 150 124 122 Q118 108 100 118 Q82 108 76 122 Z", c) + `<path d="M94 138 V160 M106 138 V160" stroke="#fff" stroke-width="2"/>` + `<path d="M80 224 L86 200 H114 L120 224 Z" ${FOLD}/>`;
+      out += shape("M80 118 Q100 134 120 118 L142 130 L137 170 L138 240 H62 L63 170 L58 130 Z", c, cloth(240)) + `<path d="M63 232 H137" ${FOLD}/>`;
+      if (hood && !layerUrl) out += shape("M76 122 Q100 150 124 122 Q118 108 100 118 Q82 108 76 122 Z", c) + `<path d="M94 138 V160 M106 138 V160" stroke="#fff" stroke-width="2"/>` + `<path d="M80 224 L86 200 H114 L120 224 Z" ${FOLD}/>`;
     }
   }
 
@@ -142,18 +156,24 @@ function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar" } 
     out += (f.glasses === "Eckig" || shades ? `<rect x="74" y="56" width="23" height="17" rx="3" ${g} ${s}/><rect x="103" y="56" width="23" height="17" rx="3" ${g} ${s}/>`
       : `<circle cx="86" cy="64" r="11" ${g} ${s}/><circle cx="114" cy="64" r="11" ${g} ${s}/>`) + `<path d="M97 63 H103 M74 62 L67 60 M126 62 L133 60" ${s}/>`;
   }
-  // Accessoire nach Namen, sonst eine Kette. Kopfbedeckungen gehören zum Kopf, alles andere zum Körper.
+  // Accessoire nach Namen. Was keinem Stichwort entspricht, zeichnet der Avatar nicht. Kopfbedeckungen gehören zum Kopf, alles andere zum Körper.
   let worn = "";
   if (acc && !shades) {
     const c = col(acc);
     if (has(acc, /mütze|beanie/)) out += shape("M64 48 C62 14 84 8 100 8 C116 8 138 14 136 48 Z", c) + shape("M62 40 H138 V52 H62 Z", c);
-    else if (has(acc, /cap|kappe|hut/)) out += shape("M65 44 C64 16 84 11 100 11 C116 11 136 16 135 44 Z", c) + shape("M62 42 H150 Q152 50 140 50 H62 Z", c);
+    else if (has(acc, /cap|kappe|hut/)) {
+      // Von vorn: Kuppel, Knopf und ein Schirm, der über die Stirn nach vorn zeigt. Das Foto passt genau darauf.
+      const cloth = fabric(skinOf(acc, "cap"), 62, 5, 76, 58);
+      out += shape("M66 45 C63 13 84 6 100 6 C116 6 137 13 134 45 Q100 38 66 45 Z", c, cloth) + shape("M66 42 Q100 34 134 42 Q143 51 133 58 Q100 68 67 58 Q57 51 66 42 Z", c, cloth)
+        + `<path d="M66 43 Q100 35 134 43" fill="none" stroke="rgba(10,14,30,.45)" stroke-width="1.6"/><path d="M68 56 Q100 65 132 56" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="1"/><ellipse cx="100" cy="6.500" rx="4" ry="1.800" fill="${cloth ? "#3a3c42" : c}" stroke="${EDGE}" stroke-width=".7"/>`
+        + (cloth ? "" : `<path d="M100 8 V37 M82 10 Q76 24 76 39 M118 10 Q124 24 124 39" ${FOLD}/>`);
+    }
     else if (has(acc, /schal|tuch/)) worn += shape("M108 118 L122 122 L118 184 H102 Z", c) + shape("M76 106 Q100 122 124 106 L128 122 Q100 142 72 122 Z", c);
     else if (has(acc, /tasche|beutel|bag|rucksack/)) worn += `<path d="M74 124 L140 236" fill="none" stroke="${c}" stroke-width="5"/>` + shape("M128 226 H172 L176 282 H124 Z", c);
     else if (has(acc, /gürtel/)) worn += shape("M64 222 H136 V231 H64 Z", c) + `<rect x="94" y="221" width="12" height="11" fill="none" stroke="#d9c27a" stroke-width="2.400"/>`;
     else if (has(acc, /krawatte/)) worn += shape("M95 130 H105 L103 140 L109 192 L100 202 L91 192 L97 140 Z", c);
     else if (has(acc, /uhr/)) worn += `<rect x="135" y="212" width="19" height="7" fill="${c}"/><circle cx="144.500" cy="215.500" r="6" fill="#fff" stroke="${EDGE}" stroke-width="2"/>`;
-    else worn += `<path d="M82 122 Q100 160 118 122" fill="none" stroke="${acc.color ? c : "#d9b650"}" stroke-width="3"/>`;
+    else if (has(acc, /kette|anhänger/)) worn += `<path d="M82 122 Q100 160 118 122" fill="none" stroke="${acc.color ? c : "#d9b650"}" stroke-width="3"/>`;
   }
 
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -162,7 +182,7 @@ function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar" } 
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", label);
   const headPose = 'transform="translate(100 106) scale(.7) translate(-100 -106)"', bodyPose = 'transform="translate(100 104) scale(.94 1.1) translate(-100 -104)"';
-  svg.innerHTML = `<defs><pattern id="${id}" width="18" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="18" height="18" fill="#f6cf2f"/><rect width="6" height="18" fill="#cf2027"/><rect x="6" width="6" height="18" fill="#1f4fa8"/></pattern>`
+  svg.innerHTML = `<defs>${defs}<pattern id="${id}" width="18" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="18" height="18" fill="#f6cf2f"/><rect width="6" height="18" fill="#cf2027"/><rect x="6" width="6" height="18" fill="#1f4fa8"/></pattern>`
     + `<linearGradient id="${id}v"><stop offset="0" stop-color="#fff" stop-opacity=".12"/><stop offset=".22" stop-color="#fff" stop-opacity=".34"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset=".78" stop-color="#0a0e1e" stop-opacity=".2"/><stop offset=".94" stop-color="#0a0e1e" stop-opacity=".34"/><stop offset="1" stop-color="#dfe8ff" stop-opacity=".3"/></linearGradient>`
     + `<linearGradient id="${id}m" gradientUnits="userSpaceOnUse" x1="55" y1="0" x2="145" y2="30"><stop offset="0" stop-color="#8f7bff"/><stop offset=".3" stop-color="#7fd6ff"/><stop offset=".55" stop-color="#f3f7ff"/><stop offset=".78" stop-color="#ffb3d9"/><stop offset="1" stop-color="#ff7d5c"/></linearGradient>`
     + `<clipPath id="${id}k"><path d="${HEAD}"/></clipPath></defs><g ${headPose}>${back}</g><g ${bodyPose}>${body}${worn}</g><g ${headPose}>${out}</g>`;

@@ -46,6 +46,21 @@ Die Erkennung hilft an drei Stellen: beim Anlegen neuer Teile, beim Outfit-Foto 
 
 In den Einstellungen der App lässt sich die Erkennung abschalten.
 
+## Shop und IRL
+
+Der Schrank legt für jede Kategorie von selbst einen Ordner an. Oben rechts wechselst du die Ansicht: **IRL** zeigt deine eigenen Fotos, **Shop** die erstellten Shop-Bilder. Wo es noch keins gibt, bleibt dein Foto stehen. Die Wahl gilt pro Gerät.
+
+Ein Shop-Bild erstellst du beim Teil unter „Bearbeiten“ oder im geöffneten Outfit. Es liegt als `shopId` neben dem Originalfoto (`photoId`). Ersetzt du das Foto, wird das Shop-Bild gelöscht.
+
+**Noch offen:** der Aufruf von Nano Banana 3. Bis dahin ist der Knopf grau.
+
+1. `create()` in `server/shop.py` ausfüllen. Es bekommt JPEGs und gibt die Bytes des fertigen Bildes zurück. Modellname und Bildanweisungen stehen in derselben Datei.
+2. `GEMINI_API_KEY` in `.env` eintragen und neu starten. Damit wird der Knopf aktiv.
+
+## Avatar mit echtem Stoff
+
+Ist YOLO eingerichtet, trägt der Avatar Muster und Aufdrucke aus deinen Schrankfotos. `server/skin.py` schneidet das Teil aus, vereinfacht die Farben und legt es auf Oberteil, Jacke, Hose oder Cap. Das Ergebnis wird nicht gespeichert, sondern bei Bedarf aus dem Foto berechnet. Socken, Schuhe, Kleider und andere Accessoires, Teile ohne Foto und das Artifact zeigen die eingetragene Farbe.
+
 ## Standort erkennen
 
 Auf der Startseite zeigt der Avatar nur Outfits aus Teilen, die dort liegen, wo du gerade bist. „Standort erkennen“ merkt sich pro Ort eine auf etwa 100 m gerundete Position. Ab dann wählt die App den Ort beim Öffnen selbst.
@@ -96,7 +111,7 @@ Das Artifact braucht `db` (Lesen und Schreiben nur für den Eigentümer), `asset
 | `app/parts.js` | Funde im Foto einzeichnen, ausschneiden, mit dem Schrank vergleichen |
 | `app/store.js` | Speicherschicht für beide Varianten, Export und Import |
 | `app/prompts.json` | Anweisungen für die Erkennung, von beiden Varianten genutzt |
-| `server/` | FastAPI, SQLite, Fotos, Claude-API, YOLO (`detect.py`), Wiedererkennen (`match.py`), Obsidian-Vault (`vault.py`) |
+| `server/` | FastAPI, SQLite, Fotos, Claude-API, YOLO (`detect.py`), Wiedererkennen (`match.py`), Stoff für den Avatar (`skin.py`), Shop-Bilder (`shop.py`), Obsidian-Vault (`vault.py`) |
 
 ## Tests
 

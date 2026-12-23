@@ -20,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import analyze as claude
 from . import detect as yolo
 from . import match as matcher
+from . import shop, skin
 from .db import MissingDocument, Store
 from .vault import Vault
 
@@ -53,6 +54,20 @@ class Learn(BaseModel):
     token: str = Field(max_length=32)
     outfit: str = Field(pattern=ID)
     pairs: dict[int, str] = Field(max_length=50)     # Nummer des Funds -> Teil-ID
+
+
+class ShopPhoto(BaseModel):
+    kind: Literal["items", "outfits"]
+    id: str = Field(pattern=ID)
+
+
+def as_jpeg(path: Path) -> bytes:
+    if path.suffix != ".webp":
+        return path.read_bytes()
+    out = io.BytesIO()
+    with Image.open(path) as img:
+        img.convert("RGB").save(out, "JPEG", quality=88)
+    return out.getvalue()
 
 
 async def read_jpeg(request: Request) -> bytes:
@@ -113,7 +128,7 @@ def create_app(data_dir: Path, password: str | None = None, vault_dir: Path | No
 
     @app.get("/api/session")
     def session(request: Request):
-        return {"signedIn": signed_in(request), "analyze": claude.enabled(), "detect": yolo.enabled(), "match": matcher.enabled()}
+        return {"signedIn": signed_in(request), "analyze": claude.enabled(), "detect": yolo.enabled(), "match": matcher.enabled(), "skin": skin.enabled(), "shop": shop.enabled()}
 
     @app.post("/api/login")
     def login(body: Login):
@@ -161,11 +176,42 @@ def create_app(data_dir: Path, password: str | None = None, vault_dir: Path | No
             raise HTTPException(404, "Foto nicht gefunden.")
         forever = {"Cache-Control": "private, max-age=31536000, immutable"}
         if format and path.suffix == ".webp":   # für den Export, den auch das Artifact lesen kann
-            out = io.BytesIO()
-            with Image.open(path) as img:
-                img.save(out, "JPEG", quality=88)
-            return Response(out.getvalue(), media_type="image/jpeg", headers=forever)
+            return Response(as_jpeg(path), media_type="image/jpeg", headers=forever)
         return FileResponse(path, media_type="image/webp" if path.suffix == ".webp" else "image/jpeg", headers=forever)
+
+    # Erstellt nur das Bild. Die App trägt die ID danach als `shopId` beim Teil oder Outfit ein.
+    @app.post("/api/shop")
+    def shop_photo(body: ShopPhoto):
+        if not shop.enabled():
+            raise HTTPException(503, "Shop-Bilder sind noch nicht eingerichtet.")
+        docs = store.all()
+        doc = docs[body.kind].get(body.id)
+        if doc is None:
+            raise HTTPException(404, "Den Eintrag gibt es nicht mehr.")
+        sources = [doc.get("photoId")]
+        if body.kind == "outfits" and not sources[0]:
+            sources = [docs["items"].get(i, {}).get("photoId") for i in doc.get("itemIds") or []]
+        paths = [p for s in sources if s and (p := store.photo_path(s)) and p.exists()]
+        if not paths:
+            raise HTTPException(422, "Dafür braucht es zuerst ein Foto.")
+        try:
+            image = shop.create(body.kind, [as_jpeg(p) for p in paths])
+        except shop.ShopError as e:
+            raise HTTPException(502, str(e))
+        return {"id": store.add_photo(image)}
+
+    # `shop`: freigestellt auf durchsichtigem Grund. `skin`: Stoff für den Avatar.
+    @app.get("/api/photos/{photo_id}/{look}/{slot}")
+    def get_cut(photo_id: str, look: Literal["shop", "skin"], slot: Literal["top", "layer", "bottom", "cap", "shoes", "dress", "free"]):
+        path = store.photo_path(photo_id)
+        if path is None or not path.exists() or not skin.enabled() or (look == "skin" and not skin.SLOTS[slot][1]):
+            raise HTTPException(404, "Foto nicht gefunden.")
+        try:
+            data = skin.shop(path, slot) if look == "shop" else skin.fabric(path, slot)
+        except Exception as e:      # Zierde: Ohne Ausschnitt zeigt die App das Foto oder die eingetragene Farbe
+            print(f"  Foto {photo_id} ließ sich nicht freistellen: {e}", flush=True)
+            data = None
+        return Response(data or skin.EMPTY, media_type="image/webp", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
     @app.delete("/api/photos/{photo_id}")
     def delete_photo(photo_id: str):

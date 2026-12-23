@@ -1,6 +1,6 @@
 "use strict";
 {
-const CATEGORIES = ["Oberteil", "Pullover", "Jacke", "Hose", "Kleid & Rock", "Schuhe", "Socken", "Accessoire", "Sportkleidung"];
+const CATEGORIES = ["Oberteil", "Pullover", "Jacke", "Hose", "Kleid & Rock", "Schuhe", "Socken", "Unterhose", "Accessoire", "Sportkleidung"];
 const COLORS = { Schwarz: "#1c1c1c", Weiß: "#ffffff", Grau: "#8d9094", Beige: "#dcc7a1", Braun: "#6f4526", Rot: "#cf2027", Orange: "#f07d1a",
   Gelb: "#f6cf2f", Grün: "#2f7d43", Blau: "#1f4fa8", Hellblau: "#8cc4ea", Lila: "#74489d", Rosa: "#f09db5",
   Bunt: "conic-gradient(#cf2027,#f6cf2f,#2f7d43,#1f4fa8,#cf2027)" };
@@ -11,6 +11,7 @@ const STYLE_RULES = {
   Performative: "bewusst inszeniert: weite Hose, Vintage-Shirt, Loafer, Stofftasche, Statement-Teil",
   Casual: "alles andere: Jeans, T-Shirt, Hoodie, Sneaker",
 };
+const REST = "Sonstiges";      // Ordner für Teile ohne Kategorie
 const STYLES = Object.keys(STYLE_RULES);
 const OLD_STYLES = { Alltag: "Casual", Gemütlich: "Casual", Streetwear: "Casual", Schick: "Business" };
 const styleOf = s => OLD_STYLES[s] || (STYLES.includes(s) ? s : "");
@@ -102,7 +103,7 @@ function toItem([id, d]) {
   const sp = d.sport === undefined ? guessSport(text(d.name), d.category) : d.sport;
   const hk = d.hockey && HOCKEY.includes(d.hockey.type) ? d.hockey : null;
   return { id, name: text(d.name) || "Ohne Namen", category: text(d.category), color: text(d.color),
-    styles: Array.isArray(d.styles) ? [...new Set(d.styles.map(styleOf).filter(Boolean))] : [], at, count: total(at), photoId: text(d.photoId),
+    styles: Array.isArray(d.styles) ? [...new Set(d.styles.map(styleOf).filter(Boolean))] : [], at, count: total(at), photoId: text(d.photoId), shopId: text(d.shopId),
     createdAt: Number(d.createdAt) || 0, hockey: hk && { type: hk.type, number: text(hk.number), kit: text(hk.kit) },
     gear: hk ? { sport: "Hockey", type: hk.type } : SPORTS[sp?.name]?.types.includes(sp.type) ? { sport: sp.name, type: sp.type } : null };
 }
@@ -111,7 +112,7 @@ const item = id => data.items[id] ? toItem([id, data.items[id]]) : null;
 const moves = () => Object.entries(data.moves).map(([id, m]) => ({ id, itemIds: Array.isArray(m.itemIds) ? m.itemIds : [],
   names: m.names || {}, from: m.from || {}, taken: m.taken || {}, toId: text(m.toId), toName: text(m.toName), at: Number(m.at) || 0 })).sort((a, b) => b.at - a.at);
 const outfits = () => Object.entries(data.outfits).filter(([, o]) => /^\d{4}-\d\d-\d\d$/.test(o.date))
-  .map(([id, o]) => ({ id, date: o.date, photoId: text(o.photoId), style: styleOf(o.style), createdAt: Number(o.createdAt) || 0,
+  .map(([id, o]) => ({ id, date: o.date, photoId: text(o.photoId), shopId: text(o.shopId), style: styleOf(o.style), createdAt: Number(o.createdAt) || 0,
     itemIds: Array.isArray(o.itemIds) ? o.itemIds : [] }))
   .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
 function wear() {                       // Teil-ID -> {n, last}, ein Tag zählt pro Teil einmal
@@ -248,14 +249,62 @@ function login() {
 
 // ---------- Bausteine ----------
 
+// Shop oder IRL, wie hell und dunkel: Shop zeigt das erstellte Shop-Bild. Wo es keins gibt, bleibt das eigene Foto.
+const shopMode = () => remember.get("mode") !== "irl";
+function paintMode() {
+  for (const b of document.querySelectorAll("#mode button")) b.setAttribute("aria-pressed", String((b.value === "shop") === shopMode()));
+}
+function setMode(mode) {
+  remember.set("mode", mode);
+  paintMode();
+  if (data) draw();
+}
+const hasPicture = rec => Boolean(rec.photoId || (shopMode() && rec.shopId));
 function picture(rec, alt = "", cls = "pic") {
   const swatch = () => h("i", { style: "background:" + (COLORS[rec.color] || "var(--line)") });
   const box = h("span", { cls });
-  if (rec.photoId) {
-    const img = h("img", { src: store.photoUrl(rec.photoId), alt, loading: "lazy" });
-    img.addEventListener("error", () => img.replaceWith(swatch()));
-    box.append(img);
-  } else box.append(swatch());
+  if (!hasPicture(rec)) { box.append(swatch()); return box; }
+  const made = shopMode() && rec.shopId;
+  const img = h("img", { src: store.photoUrl(made || rec.photoId), alt, loading: "lazy" });
+  box.classList.toggle("shop", Boolean(made));
+  img.addEventListener("error", () => {
+    if (!box.classList.contains("shop") || !rec.photoId) return img.replaceWith(swatch());
+    box.classList.remove("shop");
+    img.src = store.photoUrl(rec.photoId);
+  });
+  box.append(img);
+  return box;
+}
+// Knopf unter „Bearbeiten“. `kind` ist "items" oder "outfits", `changed` zeichnet das große Bild neu.
+function shopTools(kind, id, changed) {
+  const box = h("section", { cls: "shop-tools" });
+  const put = async shopId => {
+    const old = data[kind][id]?.shopId;
+    await commit([{ type: "patch", collection: kind, id, data: { shopId } }]);
+    if (old && old !== shopId) await store.removePhoto(old).catch(() => {});
+  };
+  const paint = () => {
+    const doc = data[kind][id];
+    if (!doc) return;
+    const source = doc.photoId || (kind === "outfits" && (doc.itemIds || []).some(i => data.items[i]?.photoId));
+    const status = h("p", { cls: "soft small", role: "status" }, store.kind !== "server" ? "Das geht nur in der App auf deinem eigenen Rechner."
+      : !store.canShop() ? "Noch nicht eingerichtet." : !source ? "Dafür braucht es zuerst ein Foto."
+      : "Schickt das Foto an Google und kostet ein paar Cent. Dein Foto bleibt erhalten.");
+    box.replaceChildren(h("h3", {}, "Shop-Bild"), status, h("div", { cls: "row" },
+      h("button", { type: "button", disabled: !store.canShop() || !source, onclick: act(async () => {
+        const before = status.textContent;
+        status.textContent = "Das Shop-Bild entsteht. Das kann eine Minute dauern.";
+        try {
+          const made = await store.shop(kind, id);
+          try { await put(made); } catch (e) { await store.removePhoto(made).catch(() => {}); throw e; }
+        } catch (e) { status.textContent = before; throw e; }
+        setMode("shop");
+        toast("Shop-Bild erstellt");
+        paint(); changed();
+      }) }, doc.shopId ? "Shop-Bild neu erstellen" : "Shop-Bild erstellen"),
+      doc.shopId && h("button", { type: "button", cls: "quiet danger", onclick: act(async () => { await put(null); paint(); changed(); }) }, "Shop-Bild entfernen")));
+  };
+  paint();
   return box;
 }
 const number = (value, max, on) => h("input", { type: "number", inputmode: "numeric", min: 1, max, value, oninput: e => on?.(Math.max(1, Math.min(max, Math.round(Number(e.target.value)) || 1))) });
@@ -266,7 +315,7 @@ const tile = (i, l) => h("button", { cls: "tile", onclick: () => detail(i.id) },
   h("span", { cls: "swatch", style: "background:" + (COLORS[i.color] || "none;visibility:hidden") }),
   h("span", { cls: "where" }, (i.gear ? gearLabel(i) : i.category) || "Ohne Kategorie"),
   h("span", { cls: "name" }, i.name),
-  h("span", { cls: "tag" }, locName(l) + (i.at[l] > 1 ? ` · ${i.at[l]}×` : "")));
+  h("span", { cls: "tag" }, l ? locName(l) + (i.at[l] > 1 ? ` · ${i.at[l]}×` : "") : whereText(i)));
 const rules = () => h("details", {}, h("summary", {}, "Welcher Style ist was?"),
   h("dl", { cls: "rules" }, Object.entries(STYLE_RULES).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])));
 
@@ -461,10 +510,11 @@ function detail(id) {
     };
     paintAmount();
     const history = moves().filter(m => m.itemIds.includes(id));
+    let pic = picture(i, i.name, "pic big");
     const form = itemForm(i);
     box.append(
       h("h3", {}, "Liegt in " + whereText(i)),
-      picture(i, i.name, "pic big"),
+      pic,
       h("div", {},
         h("p", { cls: "soft" }, [i.category, i.color, i.gear && `${i.gear.sport}: ${gearLabel(i)}`, ...i.styles].filter(Boolean).join(" · ")),
         h("p", { cls: "soft" }, w.n ? `${w.n}-mal getragen, zuletzt: ${showDay(w.last)}` : "Noch in keinem Outfit")),
@@ -477,24 +527,27 @@ function detail(id) {
           const moved = Object.keys(at).length === 1 && !now[to] && total(at) === total(now);
           await commit([{ type: "set", collection: "items", id, data: { ...data.items[id], ...rec, ...(moved ? {} : stockDoc(at)) } }, ...(moved ? moveOps([id], to) : [])]);
           toast("Gespeichert"); close();
-        }) }, "Änderungen speichern"))),
+        }) }, "Änderungen speichern")),
+        shopTools("items", id, () => pic.replaceWith(pic = picture(item(id), i.name, "pic big")))),
       h("details", {}, h("summary", {}, `Umzüge (${history.length})`), history.length
         ? h("ul", { cls: "list" }, history.map(m => h("li", {}, h("span", {}, `${total(takenOf(m, id)) > 1 ? total(takenOf(m, id)) + "× " : ""}${Object.keys(takenOf(m, id)).map(locName).join(", ")} → ${data.locations[m.toId] ? locName(m.toId) : m.toName}`), h("span", { cls: "soft small" }, showTime(m.at)))))
         : h("p", { cls: "soft" }, "Noch nicht umgezogen.")),
       h("div", { cls: "row" },
         h("button", { onclick: () => choosePhotos(false, async ([file]) => {
           try {
-            const old = data.items[id]?.photoId, photoId = await store.addPhoto(await shrinkPhoto(file));
-            try { await commit([{ type: "patch", collection: "items", id, data: { photoId } }]); }
+            // Das Shop-Bild zeigt das alte Foto und geht deshalb mit
+            const { photoId: old, shopId } = data.items[id] || {}, photoId = await store.addPhoto(await shrinkPhoto(file));
+            try { await commit([{ type: "patch", collection: "items", id, data: { photoId, shopId: null } }]); }
             catch (e) { await store.removePhoto(photoId).catch(() => {}); throw e; }
-            if (old) await store.removePhoto(old).catch(() => {});
+            for (const p of [old, shopId]) if (p) await store.removePhoto(p).catch(() => {});
             toast("Foto ersetzt"); close();
           } catch (e) { report(e); }
         }) }, i.photoId ? "Foto ersetzen" : "Foto hinzufügen"),
         h("button", { cls: "quiet danger", onclick: act(async () => {
           if (!await ask("Teil löschen?", `„${i.name}“ und das Foto werden endgültig gelöscht.`, "Löschen")) return;
+          const { photoId, shopId } = data.items[id] || {};
           await commit([{ type: "delete", collection: "items", id }]);
-          if (i.photoId) await store.removePhoto(i.photoId).catch(() => {});
+          for (const p of [photoId, shopId]) if (p) await store.removePhoto(p).catch(() => {});
           toast("Gelöscht"); close();
         }) }, "Teil löschen")));
   });
@@ -502,7 +555,7 @@ function detail(id) {
 
 // ---------- Ansichten: build() einmal pro Wechsel, die zurückgegebene Funktion bei jeder Datenänderung ----------
 
-const state = { q: "", loc: "", cat: "", moveFrom: "", moveQ: "", moveTo: "", picked: new Set(), n: {}, setup: {} };
+const state = { q: "", loc: "", moveFrom: "", moveQ: "", moveTo: "", picked: new Set(), n: {}, setup: {} };
 const top = (...c) => h("div", { cls: "top" }, h("div", { cls: "wrap" }, c));
 const wrap = (...c) => h("div", { cls: "wrap" }, c);
 const section = (title, ...c) => h("section", { cls: "section" }, h("h2", {}, title), c);
@@ -548,7 +601,8 @@ function currentLook() {
   return Object.fromEntries(nearby().map(i => [slotOf(i), i]).filter(([s]) => s));
 }
 const wearLook = look => saveSoon("look", { slots: Object.fromEntries(Object.entries(look).map(([s, i]) => [s, i.id])) });
-const figure = (look, opts) => drawAvatar(setting("avatar"), look, COLORS, opts);
+const photoOf = (i, slot) => store.cutUrl?.(i.photoId, "skin", slot);
+const figure = (look, opts) => drawAvatar(setting("avatar"), look, COLORS, { photoOf, ...opts });
 function paintMini() { $("mini").replaceChildren(figure(currentLook(), { bust: true, label: "Dein Avatar, zur Startseite" })); }
 // Ein Outfit ist nur eine Liste von Teilen. Das Bild dazu rechnet der Avatar bei jeder Anzeige neu aus.
 const lookOf = ids => Object.fromEntries(ids.map(item).filter(Boolean).map(i => [slotOf(i), i]).filter(([s]) => s));
@@ -607,7 +661,7 @@ function avatarSheet() {
   let face = { ...DEFAULT_FACE, ...setting("avatar") };
   sheet("Dein Avatar", (box, close) => {
     const stage = h("div", { cls: "stage small" });
-    const paint = () => stage.replaceChildren(drawAvatar(face, currentLook(), COLORS));
+    const paint = () => stage.replaceChildren(drawAvatar(face, currentLook(), COLORS, { photoOf }));
     paint();
     box.append(stage, ...Object.entries(FACE).map(([key, { label, values }]) => {
       const el = h("fieldset", { cls: "chips" }, h("legend", {}, label), Object.entries(values).map(([name, color]) =>
@@ -624,24 +678,7 @@ function avatarSheet() {
 
 const VIEWS = {
   start(root) {
-    // Bühne: ein bildschirmfüllendes Bild pro Look, seitlich zu wischen
-    const reel = h("div", { cls: "reel", tabindex: 0, role: "group", "aria-label": "Looks, seitlich blättern" });
-    const dots = h("div", { cls: "dots" });
-    const step = d => reel.scrollTo({ left: (Math.round(reel.scrollLeft / reel.clientWidth) + d) * reel.clientWidth, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    const back = h("button", { cls: "turn left", "aria-label": "Vorheriger Look", onclick: () => step(-1) }, "‹");
-    const on = h("button", { cls: "turn right", "aria-label": "Nächster Look", onclick: () => step(1) }, "›");
-    const mark = () => {
-      const n = Math.round(reel.scrollLeft / (reel.clientWidth || 1)), last = reel.children.length - 1;
-      [...dots.children].forEach((d, i) => d.classList.toggle("on", i === n));
-      back.disabled = n <= 0; on.disabled = n >= last;
-    };
-    reel.addEventListener("scroll", mark, { passive: true });
-    reel.addEventListener("keydown", e => {
-      if (e.target !== reel || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
-      e.preventDefault();
-      step(e.key === "ArrowLeft" ? -1 : 1);
-    });
-    const place = h("select", { onchange: () => { remember.set("here", place.value); turn = {}; paintMini(); draw(); } });
+    const place = h("select", { onchange: () => { remember.set("here", place.value); paintMini(); draw(); } });
     const stage = h("div", { cls: "stage" }), gaps = h("div");
     const rows = Object.entries(SLOTS).map(([slot, label]) => {
       const name = h("span", { cls: "worn" });
@@ -655,11 +692,12 @@ const VIEWS = {
       const prev = h("button", { "aria-label": `${label}: zurück`, onclick: flip(-1) }, "‹"), next = h("button", { "aria-label": `${label}: weiter`, onclick: flip(1) }, "›");
       return { slot, name, prev, next, el: h("div", { cls: "slot" }, prev, h("div", {}, h("span", { cls: "soft small" }, label), name), next) };
     });
-    let turn = {}, key = "";
+    let key = "";
     const find = h("button", { cls: "quiet", hidden: !canLocate(), onclick: act(() => locate(true)) }, "Standort erkennen");
-    root.append(h("div", { cls: "wrap spot" }, h("label", {}, "Du bist in", place), find), h("div", { cls: "hero" }, reel, back, on, dots),
+    const hero = h("div", { cls: "slide" }), hints = h("fieldset", { cls: "chips" });
+    root.append(h("div", { cls: "wrap spot" }, h("label", {}, "Du bist in", place), find), hero,
       wrap(h("section", { cls: "section", id: "stylen" },
-        h("div", { cls: "head" }, h("h2", {}, "Selbst stylen"), h("button", { cls: "quiet", onclick: avatarSheet }, "Avatar ändern")),
+        h("div", { cls: "head" }, h("h2", {}, "Selbst stylen"), h("button", { cls: "quiet", onclick: avatarSheet }, "Avatar ändern")), hints,
         h("div", { cls: "dress" }, stage, h("div", { cls: "slots" }, rows.map(x => x.el))),
         h("div", { cls: "row" }, h("button", { cls: "main", onclick: act(() => wearToday(currentLook())) }, "Das trage ich heute"),
           h("button", { onclick: () => {
@@ -668,42 +706,32 @@ const VIEWS = {
             wearLook(all[Math.floor(Math.random() * all.length)]);
           } }, "Mischen"))), gaps));
 
-    // Ohne Titel ist es der eigene Look: keine Headline, dafür ein größerer Avatar
-    const slide = (title, tone, look, note, buttons) => h("section", { cls: "slide " + tone, "aria-label": title || "Dein Look", style: `--n:${title.length}` },
-      // Schriftgröße nach Wortlänge, damit die Headline immer die volle Breite nutzt
-      title && h("h1", {}, title), figure(look, { label: title ? "Avatar im Look " + title : "Dein Avatar" }),
-      h("div", { cls: "caption" }, h("p", {}, note), h("div", { cls: "row" }, buttons)));
-
     return () => {
       const look = currentLook(), locs = locations(), spot = here(), spotName = spot === "all" ? "allen Standorten" : locName(spot);
       place.replaceChildren(...options([...locs.map(l => [l.id, l.name]), ["all", "allen Standorten"]], spot).filter(Boolean));
-      stage.replaceChildren(figure(look));
       for (const x of rows) {
         const i = look[x.slot], choice = nearby().filter(n => slotOf(n) === x.slot);
         x.name.textContent = i?.name || (choice.length ? "nichts" : "nichts da");
         x.prev.disabled = x.next.disabled = !choice.length && !i;
       }
-      const sets = ["Casual", ...STYLES.filter(s => s !== "Casual")].map(s => [s, suggestions(s)]);
-      const names = l => Object.values(l).map(i => i.name).join(", ");
-      const fresh = JSON.stringify([setting("avatar"), lookKey(look), Object.values(look), turn, sets]);
+      const sets = STYLES.map(s => [s, suggestions(s)]);
+      // Nur neu zeichnen, wenn sich etwas geändert hat, sonst flackert der Stoff
+      const fresh = JSON.stringify([setting("avatar"), Object.values(look), sets]);
       if (fresh !== key) {
         key = fresh;
-        const keep = reel.scrollLeft, focus = reel.contains(document.activeElement) && document.activeElement.dataset.f;
-        reel.replaceChildren(
-          ...sets.filter(([, l]) => l.length).map(([style, list]) => {
-            const l = list[(turn[style] || 0) % list.length], worn = lookKey(l) === lookKey(look);
-            return slide(style, style.toLowerCase(), l, names(l), [
-              h("button", { cls: "main", "data-f": style, disabled: worn, onclick: () => { wearLook(l); toast("Dein Avatar trägt jetzt diesen Look"); } }, worn ? "Trägt dein Avatar" : "Anziehen"),
-              list.length > 1 && h("button", { cls: "line", "data-f": style + "+", onclick: () => { turn[style] = (turn[style] || 0) + 1; draw(); } }, "Anderer Vorschlag")]);
-          }),
-          slide("", "look", look, names(look) || "Noch trägt dein Avatar nur Grau. Leg im Schrank Teile mit Kategorie und Farbe an.", [
-            h("button", { cls: "main", "data-f": "own", onclick: act(() => wearToday(currentLook())) }, "Das trage ich heute"),
-            h("button", { cls: "line", onclick: () => $("stylen").scrollIntoView({ behavior: "smooth" }) }, "Umstylen")]));
-        dots.replaceChildren(...[...reel.children].map(() => h("i")));
-        reel.scrollLeft = keep;
-        if (focus) reel.querySelector(`[data-f="${focus}"]`)?.focus({ preventScroll: true });
+        const focus = root.contains(document.activeElement) && document.activeElement.dataset.f;
+        stage.replaceChildren(figure(look));
+        hero.replaceChildren(h("h1", {}, "Drip"), figure(look), h("div", { cls: "caption" },
+          h("p", {}, Object.values(look).map(i => i.name).join(", ") || "Noch trägt dein Avatar nur Grau. Leg im Schrank Teile mit Kategorie und Farbe an."),
+          h("div", { cls: "row" }, h("button", { cls: "main", "data-f": "own", onclick: act(() => wearToday(currentLook())) }, "Das trage ich heute"),
+            h("button", { cls: "line", onclick: () => $("stylen").scrollIntoView({ behavior: "smooth" }) }, "Umstylen"))));
+        // Vorschläge pro Style. Noch mal tippen zeigt den nächsten.
+        hints.replaceChildren(h("legend", {}, "Vorschlag für"), ...["Casual", ...STYLES.filter(s => s !== "Casual")].map(style => {
+          const list = sets.find(([s]) => s === style)[1], now = list.findIndex(l => lookKey(l) === lookKey(look));
+          return h("button", { type: "button", "data-f": style, disabled: !list.length, "aria-pressed": String(now >= 0), onclick: () => wearLook(list[(now + 1) % list.length]) }, style);
+        }));
+        if (focus) root.querySelector(`[data-f="${focus}"]`)?.focus({ preventScroll: true });
       }
-      mark();
       // Was für einen Style am Standort fehlt
       const all = items();
       const lines = sets.map(([style, list]) => {
@@ -720,31 +748,64 @@ const VIEWS = {
   schrank(root) {
     const line = h("p"), list = h("div", { cls: "wrap" });
     const loc = h("select", { "aria-label": "Standort", onchange: () => { state.loc = loc.value; draw(); } });
-    const cat = h("div", { cls: "cats", role: "group", "aria-label": "Kategorie" });
     root.append(top(h("h1", {}, "Kleiderschrank"), line,
       h("div", { cls: "row" }, h("button", { cls: "main", onclick: () => choosePhotos(true, f => addItems(f)) }, "Teile fotografieren"),
         h("button", { onclick: () => addItems([]) }, "Ohne Foto")),
-      h("div", { cls: "filters" }, search(state.q, v => { state.q = v; draw(); }), loc), cat), list);
+      h("div", { cls: "filters" }, search(state.q, v => { state.q = v; draw(); }), loc)), list);
+    let open = null;        // {name, paint} des aufgeklappten Ordners
+    const shown = () => items().filter(i => (!state.loc || i.at[state.loc]) && matches(i, state.q));
+    const amount = list => list.reduce((n, i) => n + (state.loc ? i.at[state.loc] : i.count), 0);
+    const goods = list => h("div", { cls: "grid" }, list.map(i => tile(i, state.loc)));
+    // Ordner entstehen von selbst aus den Kategorien, in fester Reihenfolge und ohne leere
+    const folders = list => [...CATEGORIES, REST].map(name => [name, list.filter(i => (CATEGORIES.includes(i.category) ? i.category : REST) === name)]).filter(([, l]) => l.length);
+    function openFolder(name, from) {
+      const body = h("div", { cls: "inside" }), title = h("h2", {}, name), many = h("span", { cls: "soft" });
+      const panel = h("div", { cls: "panel" }, h("div", { cls: "head" }, title, many, h("button", { cls: "quiet", onclick: () => close() }, "Schließen")), body);
+      const d = h("dialog", { cls: "folder-open", "aria-label": name, onclick: e => { if (e.target === d) close(); } }, panel);
+      const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      // Wie bei Apple: Das Feld wächst aus dem Ordner heraus und schrumpft wieder hinein
+      const grow = back => {
+        const icon = root.querySelector(`[data-folder="${name}"] .folder-icon`) || from;
+        const a = icon.getBoundingClientRect(), b = panel.getBoundingClientRect();
+        const small = { transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width}, ${a.height / b.height})`, opacity: .3 };
+        return panel.animate([small, { transform: "none", opacity: 1 }], { duration: 320, easing: "cubic-bezier(.2, .85, .25, 1)", direction: back ? "reverse" : "normal", fill: "both" });
+      };
+      let closing = false;
+      const close = async () => {
+        if (closing) return;
+        closing = true;
+        if (!calm && root.isConnected) { d.classList.add("closing"); await grow(true).finished.catch(() => {}); }
+        d.close();
+      };
+      d.addEventListener("cancel", e => { e.preventDefault(); close(); });
+      d.addEventListener("close", () => { open = null; d.remove(); });
+      open = { close, paint() {
+        const mine = folders(shown()).find(([n]) => n === name)?.[1];
+        if (!mine) return close();      // das letzte Teil ist weg
+        many.textContent = pieces(amount(mine));
+        body.replaceChildren(goods(mine));
+      } };
+      root.append(d);
+      open.paint();
+      d.showModal();
+      if (!calm) grow(false);
+    }
     return () => {
       const all = items(), locs = locations();
       if (!data.locations[state.loc]) state.loc = "";
       loc.replaceChildren(...options(locs.map(l => [l.id, l.name]), state.loc, "Alle Standorte").filter(Boolean));
-      const used = CATEGORIES.filter(c => all.some(i => i.category === c));
-      if (!used.includes(state.cat)) state.cat = "";
-      cat.hidden = used.length < 2;
-      cat.replaceChildren(...["", ...used].map(c => h("button", { "aria-pressed": String(c === state.cat), onclick: () => { state.cat = c; draw(); } }, c || "Alle")));
       line.textContent = `${pieces(units(all))} an ${count(locs.length, "Standort", "Standorten")}`;
-      if (!all.length) return list.replaceChildren(h("div", { cls: "section" }, h("div", { cls: "empty" }, h("h2", {}, "Noch ist der Schrank leer"),
+      if (!all.length) list.replaceChildren(h("div", { cls: "section" }, h("div", { cls: "empty" }, h("h2", {}, "Noch ist der Schrank leer"),
         h("p", {}, "Leg ein paar Teile flach hin und fotografier sie einzeln. Du kannst viele Fotos auf einmal auswählen."))));
-      const shown = all.filter(i => (!state.loc || i.at[state.loc]) && (!state.cat || i.category === state.cat) && matches(i, state.q));
-      // Ein Teil an mehreren Orten steht bei jedem davon, mit der Stückzahl dort.
-      const lost = i => Object.keys(i.at).find(l => !data.locations[l]);
-      const groups = [...locs.filter(l => !state.loc || l.id === state.loc), { id: null, name: "Kein Standort" }].map(l => [l, shown.map(i => [i, l.id ?? lost(i)]).filter(([i, k]) => i.at[k])]);
-      const filled = groups.filter(([, g]) => g.length);
-      list.replaceChildren(...(filled.length ? filled.map(([l, g]) => h("section", { cls: "section" },
-        h("div", { cls: "head" }, h("h2", {}, l.name), h("span", { cls: "soft" }, pieces(g.reduce((n, [i, k]) => n + i.at[k], 0)))),
-        h("div", { cls: "grid" }, g.map(([i, k]) => tile(i, k)))))
-        : [h("p", { cls: "section soft" }, "Nichts gefunden. Ändere die Suche oder die Filter.")]));
+      else {
+        const found = shown();
+        list.replaceChildren(!found.length ? h("p", { cls: "section soft" }, "Nichts gefunden. Ändere die Suche oder den Standort.")
+          // Wer sucht, will Treffer sehen, keine Ordner
+          : state.q.trim() ? h("div", { cls: "section" }, goods(found))
+          : h("div", { cls: "folders" }, folders(found).map(([name, l]) => h("button", { cls: "folder", "data-folder": name, "aria-label": `${name}, ${pieces(amount(l))}`, onclick: e => openFolder(name, e.currentTarget) },
+            h("span", { cls: "folder-icon" }, l.slice(0, 4).map(i => picture(i))), h("span", { cls: "name" }, name), h("span", { cls: "where" }, pieces(amount(l)))))));
+      }
+      open?.paint();
     };
   },
 
@@ -854,7 +915,7 @@ const VIEWS = {
       const styled = styles.reduce((sum, [, n]) => sum + n, 0);
       const most = mine.map(i => [i, w(i.id)]).filter(([, x]) => x.n).sort((a, b) => b[1].n - a[1].n).slice(0, 5);
       const cutoff = today(new Date(Date.now() - 30 * DAY));
-      const idle = mine.map(i => [i, w(i.id).last, today(new Date(i.createdAt))]).filter(([, last, made]) => (last || made) < cutoff)
+      const idle = mine.filter(i => i.category !== "Unterhose").map(i => [i, w(i.id).last, today(new Date(i.createdAt))]).filter(([, last, made]) => (last || made) < cutoff)
         .sort((a, b) => (a[1] || "").localeCompare(b[1] || "")).slice(0, 5);
       const bars = (rows, max) => h("div", { cls: "bars" }, rows.map(([label, n]) => h("div", {}, h("span", {}, label), h("b", {}, `${n}×`), h("i", { style: `width:${n / max * 100}%` }))));
       body.replaceChildren(
@@ -863,7 +924,7 @@ const VIEWS = {
           section("Am meisten getragen", most.length ? bars(most.map(([i, x]) => [i.name, x.n]), most[0][1].n) : h("p", { cls: "soft" }, "Noch keine Teile zugeordnet.")),
           section("Lange nicht getragen", idle.length ? h("ul", { cls: "list" }, idle.map(([i, last]) => h("li", {}, h("span", {}, i.name), h("span", { cls: "soft small" }, last ? showDay(last) : "noch nie"))))
             : h("p", { cls: "soft" }, "Nichts liegt länger als 30 Tage."))),
-        section("Tagebuch", h("div", { cls: "days" }, all.slice(0, state.days || 30).map(o => h("button", { cls: "day", onclick: () => outfitSheet(o) }, o.photoId ? picture(o) : h("span", { cls: "pic" }, figure(lookOf(o.itemIds), { label: "Avatar in diesem Outfit" })),
+        section("Tagebuch", h("div", { cls: "days" }, all.slice(0, state.days || 30).map(o => h("button", { cls: "day", onclick: () => outfitSheet(o) }, hasPicture(o) ? picture(o) : h("span", { cls: "pic" }, figure(lookOf(o.itemIds), { label: "Avatar in diesem Outfit" })),
           h("span", {}, h("b", {}, showDay(o.date)), h("span", { cls: "where" }, o.style || "Ohne Style"),
             h("span", { cls: "where" }, o.itemIds.map(id => item(id)?.name).filter(Boolean).join(", ") || "Keine Teile zugeordnet"))))),
           all.length > (state.days || 30) && h("div", {}, h("button", { onclick: () => { state.days = (state.days || 30) + 60; draw(); } }, "Mehr anzeigen"))));
@@ -956,7 +1017,8 @@ function outfitSheet(old, file) {
     const date = h("input", { type: "date", value: old?.date || today(), max: today(), required: true });
     const style = h("select", { oninput: () => { touchedStyle = true; } }, options(STYLES, old?.style, "Bitte wählen"));
     const status = h("p", { cls: "soft small", role: "status" });
-    const pic = old?.photoId ? picture(old, "Outfit", "pic big") : h("span", { cls: "pic big", hidden: !file });
+    const show = o => o && hasPicture(o) ? picture(o, "Outfit", "pic big") : h("span", { cls: "pic big", hidden: !file });
+    let pic = show(old);
     const list = h("div"), stage = h("div", { cls: "stage look-now" }), hasPhoto = Boolean(file || old?.photoId);
     const dress = () => stage.replaceChildren(figure(lookOf([...picked]), { label: "Avatar in diesem Outfit" }));
     const keep = h("input", { type: "checkbox", checked: old ? true : remember.get("outfitPhotos") !== "off", onchange: () => { if (!old) remember.set("outfitPhotos", keep.checked ? "on" : "off"); } });
@@ -971,12 +1033,14 @@ function outfitSheet(old, file) {
     const photo = file ? shrinkPhoto(file) : Promise.resolve(null);
     photo.catch(() => {});
     box.append(pic, status, h("label", { cls: "check", hidden: !hasPhoto }, keep, "Foto behalten. Sonst merkt sich die App nur die Teile."),
+      old && shopTools("outfits", old.id, () => pic.replaceWith(pic = show(outfits().find(o => o.id === old.id)))),
       stage, h("div", { cls: "two" }, field("Tag", date), field("Style", style)), h("h3", {}, "Welche Teile trägst du?"),
       search("", v => { q = v; paint(); }), list, h("div", { cls: "actions" },
         old ? h("button", { cls: "quiet danger", onclick: act(async () => {
           if (!await ask("Outfit löschen?", "Der Eintrag und das Foto werden endgültig gelöscht.", "Löschen")) return;
+          const { photoId, shopId } = data.outfits[old.id] || {};
           await commit([{ type: "delete", collection: "outfits", id: old.id }]);
-          if (old.photoId) await store.removePhoto(old.photoId).catch(() => {});
+          for (const p of [photoId, shopId]) if (p) await store.removePhoto(p).catch(() => {});
           close();
         }) }, "Löschen") : h("button", { onclick: close }, "Abbrechen"),
         h("button", { cls: "main", onclick: act(async () => {
@@ -986,11 +1050,13 @@ function outfitSheet(old, file) {
           const blob = stays ? await photo.catch(() => null) : null;
           const added = blob ? await store.addPhoto(blob) : null;
           const id = old?.id || newId();
+          // Wer das Foto nicht behält, behält auch das daraus erstellte Shop-Bild nicht
+          const made = data.outfits[id]?.shopId || null, drop = Boolean(old?.photoId) && !stays;
           try {
             await commit([{ type: "set", collection: "outfits", id, data: { date: date.value, style: style.value,
-              itemIds: [...picked], photoId: added || (stays && old?.photoId) || null, createdAt: old?.createdAt || Date.now() } }]);
+              itemIds: [...picked], photoId: added || (stays && old?.photoId) || null, shopId: drop ? null : made, createdAt: old?.createdAt || Date.now() } }]);
           } catch (e) { if (added) await store.removePhoto(added).catch(() => {}); throw e; }
-          if (old?.photoId && !stays) await store.removePhoto(old.photoId).catch(() => {});
+          if (drop) for (const p of [old.photoId, made]) if (p) await store.removePhoto(p).catch(() => {});
           // Aus deiner Bestätigung lernen. Klappt das nicht, ist das Outfit trotzdem gespeichert.
           const pairs = seen ? pairParts(seen.parts, [...picked].map(item).filter(Boolean)) : {};
           if (Object.keys(pairs).length) await store.learn(seen.token, id, pairs).catch(() => {});
@@ -1119,7 +1185,7 @@ function route() {
     draw = wanted === "willkommen" ? welcome(root) : VIEWS[wanted](root);
     window.scrollTo(0, 0);
     for (const a of document.querySelectorAll("#tabs a")) a.hash === "#" + wanted ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-    $("tabs").hidden = $("mini").hidden = wanted === "willkommen";
+    $("tabs").hidden = $("mini").hidden = $("mode").hidden = wanted === "willkommen";
     document.body.classList.toggle("home", wanted === "start");
   }
   if (view !== "willkommen") paintMini();
@@ -1128,6 +1194,12 @@ function route() {
 
 async function start() {
   $("settings").addEventListener("click", settings);
+  $("mode").addEventListener("click", e => {
+    if (!data || !e.target.value) return;
+    setMode(e.target.value);
+    if (shopMode() && ![...items(), ...outfits()].some(r => r.shopId)) toast("Noch keine Shop-Bilder. Du erstellst sie beim Teil unter „Bearbeiten“.");
+  });
+  paintMode();
   addEventListener("hashchange", route);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && data) locate(false); });
   try { store = await openStore(); }
