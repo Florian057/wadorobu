@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Wadorobu</title>
+<meta name="claude:search" content="Digitaler Kleiderschrank mit Avatar zum Stylen und Outfit-Vorschlägen auf einer bildschirmfüllenden Startseite. Zeigt, welches Kleidungsstück an welchem Standort liegt. Teile per Foto erfassen, per Foto oder Antippen zwischen Standorten verschieben, Hockey-Sets prüfen und tägliche Outfits festhalten. Auch Garderobe, Wardrobe Tracker, Closet App.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23e00000'/%3E%3Cpath d='M12 9V7.600a1.700 1.700 0 1 0-1.700-1.700M12 9l-7 5.500c-1 .8-.5 2 .8 2h12.400c1.300 0 1.800-1.200.8-2z' fill='none' stroke='%23fff' stroke-width='1.600'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a id="mini" href="#start" hidden></a>
+    <a class="brand" href="#start">WADOROBU</a>
+    <nav id="tabs" aria-label="Bereiche">
+      <a href="#schrank"><svg viewBox="0 0 24 24"><path d="M12 8V6.6a2 2 0 1 0-2-2M12 8 3 15.5c-1 .9-.5 2.5 1 2.5h16c1.500 0 2-1.600 1-2.500z"/></svg>Schrank</a>
+      <a href="#umziehen"><svg viewBox="0 0 24 24"><path d="M3 8h15m-4-4 4 4-4 4M21 16H6m4-4-4 4 4 4"/></svg>Umziehen</a>
+      <a href="#sport"><svg viewBox="0 0 24 24"><path d="M17 3 9.500 16.500c-1.500 2.800-6 2.300-6-1"/><circle cx="17.500" cy="18" r="2.500"/></svg>Sport</a>
+      <a href="#outfits"><svg viewBox="0 0 24 24"><path d="M8 3 3 6l2 5 2-1v11h10V10l2 1 2-5-5-3c-1 2.500-7 2.500-8 0z"/></svg>Outfits</a>
+    </nav>
+    <button id="settings" class="icon" aria-label="Einstellungen"><svg viewBox="0 0 24 24"><path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
+  </div>
+</header>
+<p id="notice" role="status" hidden></p>
+<main id="main"><p class="wrap loading">Dein Schrank wird geladen …</p></main>
+<div id="toast" popover="manual" role="status" aria-live="polite"></div>
+<script src="store.js"></script>
+<script src="avatar.js"></script>
+<script src="parts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

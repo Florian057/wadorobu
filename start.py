@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Startet Wadorobu.
+
+    python3 start.py          nur auf diesem Rechner
+    python3 start.py --lan    auch fürs Handy im selben WLAN, mit Passwort
+    python3 start.py --yolo   einmalig: Kleidungserkennung auf diesem Rechner einrichten
+"""
+
+import argparse
+import os
+import secrets
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+VENV_PYTHON = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def ensure_dependencies() -> None:
+    """Beim ersten Start: eigene Umgebung in .venv anlegen und darin weiterlaufen."""
+    try:
+        import anthropic, fastapi, PIL, uvicorn  # noqa: F401, E401
+        return
+    except ImportError:
+        pass
+    if Path(sys.prefix).resolve() == (ROOT / ".venv").resolve() or not VENV_PYTHON.exists():
+        print("Richte Wadorobu ein, das dauert nur beim ersten Mal …")
+        if not VENV_PYTHON.exists():
+            subprocess.check_call([sys.executable, "-m", "venv", str(ROOT / ".venv")])
+        subprocess.check_call(
+            [str(VENV_PYTHON), "-m", "pip", "install", "-q", "-r", str(ROOT / "requirements.txt")]
+        )
+    sys.exit(subprocess.call([str(VENV_PYTHON), str(ROOT / "start.py"), *sys.argv[1:]]))
+
+
+def setup_yolo() -> None:
+    print("Richte die YOLO-Erkennung ein. Das lädt einmalig einige hundert MB …", flush=True)
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-r", str(ROOT / "requirements-yolo.txt")])
+    from server import detect, match
+
+    detect.download()
+    match.download()
+
+
+def load_env() -> None:
+    path = ROOT / ".env"
+    if not path.exists():
+        return
+    for line in path.read_text("utf-8").splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep and not key.startswith("#") and value.strip():
+            os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+
+
+def vault_dir(data_dir: Path) -> Path | None:
+    wanted = os.environ.get("WADOROBU_VAULT", "")
+    if wanted.lower() == "aus":
+        return None
+    return Path(wanted).expanduser().resolve() if wanted else data_dir.resolve() / "wadorobu-vault"
+
+
+def lan_password(data_dir: Path) -> str:
+    if os.environ.get("WADOROBU_PASSWORD"):
+        return os.environ["WADOROBU_PASSWORD"]
+    path = data_dir / "password.txt"
+    if not path.exists():
+        data_dir.mkdir(parents=True, exist_ok=True)
+        path.touch(mode=0o600)
+        path.write_text(secrets.token_hex(5))
+    return path.read_text().strip()
+
+
+def lan_address() -> str:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))  # sendet nichts, wählt nur die Netzwerkkarte
+            return s.getsockname()[0]
+        except OSError:
+            return socket.gethostname()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Wadorobu, dein digitaler Kleiderschrank")
+    parser.add_argument("--lan", action="store_true", help="im WLAN erreichbar, mit Passwort")
+    parser.add_argument("--port", type=int, default=8420)
+    parser.add_argument("--data", type=Path, default=ROOT / "data", help="Ordner für Daten und Fotos")
+    parser.add_argument("--yolo", action="store_true", help="YOLO-Kleidungserkennung einrichten und starten")
+    args = parser.parse_args()
+
+    ensure_dependencies()
+    load_env()
+    sys.path.insert(0, str(ROOT))
+    if args.yolo:
+        setup_yolo()
+    import uvicorn
+    from server import analyze, detect, match
+    from server.main import create_app
+
+    password = lan_password(args.data) if args.lan else None
+    print(f"\n  Auf diesem Rechner:  http://localhost:{args.port}")
+    if password:
+        print(f"  Am Handy im WLAN:    http://{lan_address()}:{args.port}")
+        print(f"  Passwort:            {password}")
+    vault = vault_dir(args.data)
+    print(f"  Obsidian-Vault:      {vault or 'aus'}")
+    print(f"  YOLO-Erkennung:      {'an, auf diesem Rechner' if detect.enabled() else 'aus, einrichten mit: python3 start.py --yolo'}")
+    if detect.enabled():
+        print(f"  Wiedererkennen:      {'an' if match.enabled() else 'aus, nachrüsten mit: python3 start.py --yolo'}")
+    print(f"  Claude-Erkennung:    {'an (kostet pro Foto)' if analyze.enabled() else 'aus'}")
+    print("  Beenden mit Strg+C\n", flush=True)
+    uvicorn.run(
+        create_app(args.data, password, vault),
+        host="0.0.0.0" if args.lan else "127.0.0.1",
+        port=args.port,
+        log_level="warning",
+    )
+
+
+if __name__ == "__main__":
+    main()
