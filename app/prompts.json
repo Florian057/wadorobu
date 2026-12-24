@@ -1,6 +1,6 @@
 {
   "item": {
-    "prompt": "Das Foto zeigt ein Kleidungsstück oder ein Teil einer Hockey-Ausrüstung. Beschreibe das wichtigste Teil im Bild für einen digitalen Kleiderschrank.\n\nAntworte nur mit einem JSON-Objekt mit genau diesen Feldern:\n- name: kurzer deutscher Name, höchstens fünf Wörter, zum Beispiel \"Blaues Oxford-Hemd\"\n- category: genau einer von Oberteil, Pullover, Jacke, Hose, Kleid & Rock, Schuhe, Socken, Unterhose, Accessoire, Sportkleidung\n- color: die Hauptfarbe, genau einer von Schwarz, Weiß, Grau, Beige, Braun, Rot, Orange, Gelb, Grün, Blau, Hellblau, Lila, Rosa, Bunt\n- styles: Liste mit genau einem von Sport, Business, Performative, Casual. Entscheide den Style nach sichtbaren Merkmalen, in dieser Reihenfolge. Der erste Treffer gilt:\n  1. Sport: Funktionsstoff, Trikot, Trainingskleidung, Stutzen oder Sportschuhe zum Trainieren\n  2. Business: Hemd, Bluse, Blazer, Sakko, Stoffhose, Krawatte oder Lederschuhe in schlichten Farben\n  3. Performative: bewusst inszenierter Trend-Look, zum Beispiel sehr weite Hose, Vintage- oder Bandshirt, Loafer mit sichtbaren Socken, Stofftasche, auffälliger Schmuck oder Statement-Teil\n  4. Casual: alles andere, zum Beispiel Jeans, einfaches T-Shirt, Hoodie, Sneaker\n- hockeyType: genau einer von Trikot, Hose, Stutzen, Schuhe, Schützer, Handschuhe, Anderes, oder ein leerer Text, wenn es kein Hockey-Teil ist\n- number: die Rückennummer, falls lesbar, sonst ein leerer Text",
+    "prompt": "Das Foto zeigt ein Kleidungsstück oder ein Teil einer Hockey-Ausrüstung. Beschreibe das wichtigste Teil im Bild für einen digitalen Kleiderschrank.\n\nAntworte nur mit einem JSON-Objekt mit genau diesen Feldern:\n- name: kurzer deutscher Name, höchstens fünf Wörter, zum Beispiel \"Blaues Oxford-Hemd\"\n- category: genau einer von Oberteil, Pullover, Jacke, Hose, Kleid & Rock, Schuhe, Socken, Unterwäsche, Accessoire, Sportkleidung\n- color: die Hauptfarbe, genau einer von Schwarz, Weiß, Grau, Beige, Braun, Rot, Orange, Gelb, Grün, Blau, Hellblau, Lila, Rosa, Bunt\n- styles: Liste mit genau einem von Sport, Business, Performative, Casual. Entscheide den Style nach sichtbaren Merkmalen, in dieser Reihenfolge. Der erste Treffer gilt:\n  1. Sport: Funktionsstoff, Trikot, Trainingskleidung, Stutzen oder Sportschuhe zum Trainieren\n  2. Business: Hemd, Bluse, Blazer, Sakko, Stoffhose, Krawatte oder Lederschuhe in schlichten Farben\n  3. Performative: bewusst inszenierter Trend-Look, zum Beispiel sehr weite Hose, Vintage- oder Bandshirt, Loafer mit sichtbaren Socken, Stofftasche, auffälliger Schmuck oder Statement-Teil\n  4. Casual: alles andere, zum Beispiel Jeans, einfaches T-Shirt, Hoodie, Sneaker\n- hockeyType: genau einer von Trikot, Hose, Stutzen, Schuhe, Schützer, Anderes, oder ein leerer Text, wenn es kein Hockey-Teil ist\n- number: die Rückennummer, falls lesbar, sonst ein leerer Text",
     "schema": {
       "type": "object",
       "properties": {
@@ -17,7 +17,7 @@
             "Kleid & Rock",
             "Schuhe",
             "Socken",
-            "Unterhose",
+            "Unterwäsche",
             "Accessoire",
             "Sportkleidung"
           ]
@@ -62,7 +62,6 @@
             "Stutzen",
             "Schuhe",
             "Schützer",
-            "Handschuhe",
             "Anderes"
           ]
         },

@@ -115,7 +115,9 @@ nav a[aria-current] { font-weight: 700; border-color: var(--hot) }
 
 /* Hockey */
 .place { background: var(--panel); border-radius: 0; padding: 18px; display: grid; gap: 14px; align-content: start }
-.kit { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px }
+.kit { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px }
+.set { display: grid; gap: 8px }
+.set h4 { margin: 0 }
 .kit div { padding: 10px 12px; border-radius: 0; background: var(--ink); color: var(--bg) }
 .kit div.missing { background: none; color: var(--hot); box-shadow: inset 0 0 0 2px var(--hot) }
 .kit b, .kit span { display: block }

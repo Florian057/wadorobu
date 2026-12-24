@@ -50,16 +50,21 @@ In den Einstellungen der App lässt sich die Erkennung abschalten.
 
 Der Schrank legt für jede Kategorie von selbst einen Ordner an. Oben rechts wechselst du die Ansicht: **IRL** zeigt deine eigenen Fotos, **Shop** die erstellten Shop-Bilder. Wo es noch keins gibt, bleibt dein Foto stehen. Die Wahl gilt pro Gerät.
 
-Ein Shop-Bild erstellst du beim Teil unter „Bearbeiten“ oder im geöffneten Outfit. Es liegt als `shopId` neben dem Originalfoto (`photoId`). Ersetzt du das Foto, wird das Shop-Bild gelöscht.
+Ein Shop-Bild erstellst du beim Teil unter „Bearbeiten“ oder im geöffneten Outfit. Mit „Eigenes Shop-Bild“ setzt du dort auch ein fertiges Bild ein, zum Beispiel aus ChatGPT. Es liegt als `shopId` neben dem Originalfoto (`photoId`). Ersetzt du das Foto, wird das Shop-Bild gelöscht.
 
 **Noch offen:** der Aufruf von Nano Banana 3. Bis dahin ist der Knopf grau.
 
 1. `create()` in `server/shop.py` ausfüllen. Es bekommt JPEGs und gibt die Bytes des fertigen Bildes zurück. Modellname und Bildanweisungen stehen in derselben Datei.
 2. `GEMINI_API_KEY` in `.env` eintragen und neu starten. Damit wird der Knopf aktiv.
 
-## Avatar mit echtem Stoff
+## Avatar im Zeichentrick-Stil
 
-Ist YOLO eingerichtet, trägt der Avatar Muster und Aufdrucke aus deinen Schrankfotos. `server/skin.py` schneidet das Teil aus, vereinfacht die Farben und legt es auf Oberteil, Jacke, Hose oder Cap. Das Ergebnis wird nicht gespeichert, sondern bei Bedarf aus dem Foto berechnet. Socken, Schuhe, Kleider und andere Accessoires, Teile ohne Foto und das Artifact zeigen die eingetragene Farbe.
+Der Avatar trägt gezeichnete Kleidung, keine Fotoausschnitte. Das läuft in zwei Schritten:
+
+1. **Schnitt lesen:** `pattern()` in `server/skin.py` liest aus dem Schrankfoto Farben, Ärmellänge, abgesetzte Seiten, Kragen, Reißverschluss, Querstreifen mit Strickmotiven, Hosenweite und den Aufdruck als Farbflächen. Das braucht YOLO, läuft auf deinem Rechner und wird nicht gespeichert.
+2. **Zeichnen:** `tailor()` in `app/avatar.js` verbindet das mit Name und Kategorie, `drawAvatar()` zeichnet. Der Name geht vor: „Baggy“, „Halfzip“, „Hoodie“, „Hemd“, „Strick“, „Cargo“ oder „Kurz“ bestimmen die Form.
+
+Schuhe, Socken, Kleider und andere Accessoires sowie Teile ohne Foto und das Artifact zeichnet er nur nach Name und Farbe. Längsstreifen, Karos und Muster auf der ganzen Fläche erkennt er nicht.
 
 ## Standort erkennen
 
@@ -69,7 +74,15 @@ Browser geben die Position nur auf `localhost` oder über https frei. Mit `--lan
 
 ## Sport
 
-Der Reiter „Sport“ zeigt pro Sportart, wo die Sachen liegen und ob an einem Ort alles Nötige da ist. Was dazugehört, stellst du dort ein. Laufschuhe erkennt die App am Namen („Laufschuh“, „Running“, „Jogging“, Kategorie Schuhe). Eine weitere Sportart ist ein Eintrag in `SPORTS` in `app/app.js`.
+Der Reiter „Sport“ zeigt pro Sportart, wo die Sachen liegen und ob an einem Ort alles Nötige da ist. Die Sets stehen in `SPORTS` in `app/app.js`:
+
+- **Spielset:** Trikot schwarz und weiß, Stutzen schwarz und weiß, Spielhose, Hallenschuhe. Die Farbe kommt aus dem Feld „Farbe“.
+- **Trainingsset:** Stutzen, kurze Hose, Sport-T-Shirt.
+- **Laufset:** Sportoberteil, Sporthose, Laufschuhe.
+
+Sporthosen und Sportoberteile zählen für Training und Laufen, Trikots nur fürs Spiel. Teile ohne Sport-Angabe zählen mit, wenn sie den Style Sport oder die Kategorie Sportkleidung haben.
+
+ Laufschuhe erkennt die App am Namen („Laufschuh“, „Running“, „Jogging“, Kategorie Schuhe). Eine weitere Sportart ist ein Eintrag in `SPORTS` in `app/app.js`.
 
 ## Daten
 
@@ -111,7 +124,7 @@ Das Artifact braucht `db` (Lesen und Schreiben nur für den Eigentümer), `asset
 | `app/parts.js` | Funde im Foto einzeichnen, ausschneiden, mit dem Schrank vergleichen |
 | `app/store.js` | Speicherschicht für beide Varianten, Export und Import |
 | `app/prompts.json` | Anweisungen für die Erkennung, von beiden Varianten genutzt |
-| `server/` | FastAPI, SQLite, Fotos, Claude-API, YOLO (`detect.py`), Wiedererkennen (`match.py`), Stoff für den Avatar (`skin.py`), Shop-Bilder (`shop.py`), Obsidian-Vault (`vault.py`) |
+| `server/` | FastAPI, SQLite, Fotos, Claude-API, YOLO (`detect.py`), Wiedererkennen (`match.py`), Schnitt für den Avatar (`skin.py`), Shop-Bilder (`shop.py`), Obsidian-Vault (`vault.py`) |
 
 ## Tests
 

@@ -11,10 +11,10 @@ const FACE = {
 };
 const DEFAULT_FACE = { skin: "Warm", hairColor: "Dunkelbraun", hair: "Kurz", beard: "Ohne", glasses: "Visier" };
 
-// null: Der Avatar zeigt es nicht, zum Beispiel Unterhosen. Dann taucht es auch in keinem Vorschlag auf.
+// null: Der Avatar zeigt es nicht, zum Beispiel Unterwäsche. Dann taucht es auch in keinem Vorschlag auf.
 function slotOf(i) {
   const n = i.name.toLowerCase();
-  if (i.hockey) return { Trikot: "top", Hose: "bottom", Stutzen: "socks", Schuhe: "shoes" }[i.hockey.type] || null;
+  if (i.hockey) return { Trikot: "top", Hose: "bottom", Stutzen: "socks", Schuhe: "shoes", Trainingsshirt: "top", Trainingshose: "bottom" }[i.hockey.type] || null;
   if (i.category === "Sportkleidung") {
     if (/hose|short|tight|leggin/.test(n)) return "bottom";
     if (/schuh/.test(n)) return "shoes";
@@ -25,167 +25,292 @@ function slotOf(i) {
 }
 
 // ---------- Zeichnung ----------
-// `look` ist {slot: Teil}, `colors` die Farbtabelle der App. In die Zeichnung gelangen nur feste Farben und geprüfte Ziffern.
+// Zeichentrick: flache Farben, kräftige Kontur, ein harter Schatten. `look` ist {slot: Teil}, `colors` die Farbtabelle der App.
+// `cutOf(teil, slot)` liefert den Schnitt, den der Server aus dem Foto gelesen hat (server/skin.py, `pattern`), oder null.
+// In die Zeichnung gelangen nur geprüfte Farben, Zahlen und Pfade.
+
+const INK = "#262230";
+const isColor = c => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
+const isPath = d => typeof d === "string" && d.length < 40000 && /^[MLZ\d .-]+$/.test(d);
+const rgb = c => [1, 3, 5].map(n => parseInt(c.slice(n, n + 2), 16));
+const mix = (a, b, t) => { const x = rgb(a), y = rgb(b); return "#" + x.map((v, n) => Math.round(v + (y[n] - v) * t).toString(16).padStart(2, "0")).join(""); };
+const lightness = c => { const [r, g, b] = rgb(c); return (r * .3 + g * .59 + b * .11) / 255; };
+// Nähte und Falten: auf dunklem Stoff heller, sonst dunkler
+const seamOf = c => lightness(c) < .3 ? mix(c, "#ffffff", .3) : mix(c, INK, .45);
+const BRIGHT = ["#f6cf2f", "#cf2027", "#ffffff", "#1f4fa8", "#2f7d43"].map((c, n) => ({ c, h: [.22, .2, .12, .24, .22][n] }));
+
+// Was für ein Teil ist das? Der Name zählt zuerst, denn den hast du geprüft, danach das Foto, zuletzt die Kategorie.
+function tailor(i, slot, colors, photo) {
+  const n = i.name.toLowerCase(), is = re => re.test(n), p = photo || {};
+  const plain = isColor(colors[i.color]) ? colors[i.color] : "#b9b9b9";
+  const c = { main: isColor(p.main) ? p.main : plain };
+  for (const k of ["side", "collar", "waist", "brim"]) if (isColor(p[k])) c[k] = p[k];
+  const bands = Array.isArray(p.bands) ? p.bands.filter(b => isColor(b?.c) && b.h > 0 && b.h <= 1).slice(0, 24) : [];
+  c.bands = bands.length ? bands : i.color === "Bunt" && !isColor(p.main) ? BRIGHT : null;
+  const box = p.art?.box, shapes = p.art?.shapes?.filter?.(s => isColor(s?.c) && isPath(s.d));
+  if (shapes?.length && box?.length === 4 && box.every(Number.isFinite) && p.art.size?.length === 2 && p.art.size.every(v => v > 0)) c.art = { box, shapes, size: p.art.size };
+  if (slot === "bottom") {
+    c.short = (Boolean(i.hockey) && !is(/lang/)) || is(/short|kurz|bermuda/) || (Boolean(p.short) && !is(/lang|jeans|baggy/));
+    c.fit = is(/baggy|weit|wide|marlene|cargo/) ? "weit" : is(/skinny|slim|eng|leggin|tight/) ? "eng" : ["weit", "eng"].includes(p.fit) ? p.fit : "normal";
+    c.denim = is(/jeans|denim/) || Boolean(p.denim);
+    c.cargo = is(/cargo/);
+    c.sweat = is(/jogg|sweat|trainings/);
+    return c;
+  }
+  const knit = is(/strick|woll|knit/) || (i.category === "Pullover" && !is(/hoodie|sweatshirt|fleece/));
+  c.knit = knit;
+  c.hood = is(/hoodie|kapuze/);
+  c.shirt = is(/hemd|bluse|oxford|flanell/) && !is(/t-shirt|unterhemd/);
+  c.polo = is(/polo/);
+  c.blazer = is(/blazer|sakko/);
+  c.long = is(/mantel|parka/);
+  c.half = is(/half.?zip|troyer|quarter/) || (p.close === "halb" && !c.shirt && !c.polo);
+  c.open = slot === "layer" && !c.half && (i.category === "Jacke" || c.blazer || is(/cardigan|strickjacke|jacke|weste|zip/));
+  c.zip = !c.open && !c.half && p.close === "ganz" && !c.shirt;
+  c.sleeve = is(/weste|tanktop|top\b|sleeveless|ärmellos|unterhemd/) ? "ohne" : is(/t-shirt|kurz|polo/) && !is(/lang/) ? "kurz"
+    : slot === "layer" || c.shirt || is(/lang|sleeve|longsleeve|fleece/) ? "lang" : ["lang", "kurz", "ohne"].includes(p.sleeve) ? p.sleeve : "kurz";
+  return c;
+}
 
 let avatarCount = 0;
-function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar", photoOf = () => null } = {}) {
+function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar", cutOf = () => null } = {}) {
   const f = { ...DEFAULT_FACE };
   for (const k in FACE) if (Object.hasOwn(FACE[k].values, face?.[k] ?? "")) f[k] = face[k];
   const id = "av" + ++avatarCount;
-  const skin = FACE.skin.values[f.skin], hair = FACE.hairColor.values[f.hairColor];
-  const col = i => i.color === "Bunt" ? `url(#${id})` : colors[i.color] || "#b9b9b9";
+  const skin = FACE.skin.values[f.skin], hair = FACE.hairColor.values[f.hairColor], skinLine = mix(skin, "#5a2020", .45);
   const has = (i, re) => re.test(i.name.toLowerCase());
-  const EDGE = "rgba(10,14,30,.35)", FOLD = 'fill="none" stroke="rgba(10,14,30,.28)" stroke-width="1.1" stroke-linecap="round"';
-  // Jede Fläche bekommt Licht von links und Schatten rechts, dadurch wirkt sie plastisch statt gezeichnet.
-  // `t` ist ein Stoff aus dem Foto. Er liegt über der Farbe, die bleibt sichtbar, bis er geladen ist.
-  const shape = (d, c, t) => `<path d="${d}" fill="${c}" stroke="${EDGE}" stroke-width=".7" stroke-linejoin="round"/>${t ? `<path d="${d}" fill="${t}"/>` : ""}<path d="${d}" fill="url(#${id}v)"${t ? ' opacity=".6"' : ""}/>`;
-  let defs = "";
-  const skinOf = (i, slot) => i?.photoId ? photoOf(i, slot) : null;
-  // Legt das Bild auf das Rechteck x, y, w, h. `tile` wiederholt nur einen Streifen aus der Mitte, für die Ärmel.
-  const fabric = (url, x, y, w, h, tile = 0) => {
-    if (!url) return "";
-    const key = `${id}t${defs.length}`, wide = tile ? tile * 3 : w;
-    defs += `<pattern id="${key}" patternUnits="userSpaceOnUse" x="${x}" y="${y}" width="${tile || w}" height="${h}"><image href="${url}" x="${tile ? -tile : 0}" width="${wide}" height="${h}" preserveAspectRatio="none"/></pattern>`;
-    return `url(#${key})`;
+  const flip = s => `<g transform="translate(200 0) scale(-1 1)">${s}</g>`;
+  const line = (d, c, w = 1.6, more = "") => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${more}/>`;
+  let defs = "", keys = 0;
+  // Eine Fläche: Farbe, darin `inner` (Muster, Nähte), harter Schatten an der rechten unteren Kante, Kontur.
+  const shape = (d, c, inner = "", { ink = INK, w = 2.6, shade = .17, dx = -6, dy = -3 } = {}) => {
+    const k = `${id}s${keys++}`;
+    defs += `<clipPath id="${k}"><path d="${d}"/></clipPath><mask id="${k}m" maskUnits="userSpaceOnUse" x="0" y="-10" width="200" height="440"><rect y="-10" width="200" height="440" fill="#fff"/><path d="${d}" transform="translate(${dx} ${dy})" fill="#000"/></mask>`;
+    return `<g clip-path="url(#${k})"><path d="${d}" fill="${c}"/>${inner}${shade ? `<path d="${d}" fill="${INK}" opacity="${shade}" mask="url(#${k}m)"/>` : ""}</g><path d="${d}" fill="none" stroke="${ink}" stroke-width="${w}" stroke-linejoin="round"/>`;
   };
-  const limb = (d, w, c, cap = "butt", t = "") => [[w + 1, "#5b6172", 1, 0], [w, c, 1, 0], ...(t ? [[w, t, 1, 0]] : []), [w * .3, "#0a0e1e", .16, w * .33], [w * .16, "#fff", .3, -w * .2]]
-    .map(([width, color, alpha, x]) => `<path d="${d}" fill="none" stroke="${color}" stroke-opacity="${alpha}" stroke-width="${width}" stroke-linecap="${x ? "butt" : cap}"${x ? ` transform="translate(${x} 0)"` : ""}/>`).join("");
-  // Arm mit schmalem Handgelenk und Hand. Der rechte ist gespiegelt.
-  const arm = shape("M61 140 C54 166 49 196 49 230 L48 246 Q49 258 55 259 Q60 256 60 244 L61 230 C64 200 69 172 77 146 Z", skin)
-    + `<path d="M49 226 H61" stroke="#2a3150" stroke-width="4"/><path d="M49 226 H61" stroke="#a9d4ff" stroke-width="1.6"/>`;
-  const sleeves = (c, long, w, t) => long
-    ? limb("M70 137 C58 168 54 194 56 226", w - 4, c, "butt", t) + limb("M130 137 C142 168 146 194 144 226", w - 4, c, "butt", t)
-    : limb("M70 137 C65 150 61 162 59 175", w - 2, c, "butt", t) + limb("M130 137 C135 150 139 162 141 175", w - 2, c, "butt", t);
-  const torso = (c, hem = 232, t) => shape(`M82 119 Q100 131 118 119 L143 129 L134 172 L134 ${hem} H66 L66 172 L57 129 Z`, c, t);
-  const legs = "M86 232 L83 384", legsR = "M114 232 L117 384";
+
+  // Streifen mit Strickmotiven, quer über x bis x + w
+  const stripes = (bands, x, y, w, h) => {
+    if (!bands) return "";
+    const sum = bands.reduce((n, b) => n + b.h, 0);
+    let at = y, out = "";
+    for (const b of bands) {
+      const s = b.h / sum * h, mid = at + s / 2, c2 = isColor(b.c2) ? b.c2 : null;
+      out += `<rect x="${x}" y="${at.toFixed(1)}" width="${w}" height="${(s + .4).toFixed(1)}" fill="${b.c}"/>`;
+      if (c2 && b.m === "raute") {
+        const r = Math.min(s * .4, 5);
+        for (let q = x + 100 % (r * 2.6); q < x + w; q += r * 2.6) out += `<path d="M${q.toFixed(1)} ${(mid - r).toFixed(1)}l${r} ${r}l${-r} ${r}l${-r} ${-r}Z" fill="${c2}"/>`;
+      } else if (c2 && b.m === "zacke") {
+        let d = `M${x} ${(mid + s * .22).toFixed(1)}`;
+        for (let q = 0, up = 1; q < w; q += 4, up = !up) d += `l4 ${((up ? -1 : 1) * s * .44).toFixed(1)}`;
+        out += line(d, c2, Math.max(1.2, s * .24));
+      } else if (c2) out += `<path d="M${x} ${mid.toFixed(1)}h${w}" stroke="${c2}" stroke-width="${(s * .6).toFixed(1)}" stroke-dasharray="3.2 2.6"/>`;
+      at += s;
+    }
+    return out;
+  };
+  // Aufdruck aus dem Foto: sitzt dort, wo er auch auf dem Teil sitzt. `min` macht winzige Logos noch erkennbar.
+  const print = (art, x, y, w, h, min = 0) => {
+    if (!art) return "";
+    const [x0, y0, x1, y1] = art.box, ratio = ((y1 - y0) * art.size[1]) / Math.max(1, (x1 - x0) * art.size[0]);
+    let pw = Math.max(min, (x1 - x0) / 1000 * w), ph = pw * ratio;
+    if (ph > h) { pw *= h / ph; ph = h; }
+    const cx = Math.min(x + w - pw / 2, Math.max(x + pw / 2, x + (x0 + x1) / 2000 * w)), cy = Math.min(y + h - ph / 2, Math.max(y + ph / 2, y + (y0 + y1) / 2000 * h));
+    return `<g transform="translate(${(cx - pw / 2).toFixed(2)} ${(cy - ph / 2).toFixed(2)}) scale(${(pw / (x1 - x0)).toFixed(5)} ${(ph / (y1 - y0)).toFixed(5)}) translate(${-x0} ${-y0})">`
+      + art.shapes.map(s => `<path d="${s.d}" fill="${s.c}" fill-rule="evenodd" stroke="${s.c}" stroke-width="6" stroke-linejoin="round"/>`).join("") + "</g>";
+  };
+  const ribs = (x, y, w, h, c) => { let d = ""; for (let q = x + 3; q < x + w; q += 4) d += `M${q} ${y}v${h}`; return line(d, c, 1, 'opacity=".7"'); };
+
+  const { top, layer, bottom, socks, shoes, acc } = look;
+  const cut = (i, slot) => tailor(i, slot, colors, i.photoId && ["top", "layer", "bottom", "cap"].includes(slot) ? cutOf(i, slot) : null);
   let out = "", back = "";
 
   // Haare hinter dem Kopf
-  if (f.hair === "Lang") back += shape("M64 58 C60 100 62 130 66 146 H134 C138 130 140 100 136 58 Z", hair);
-  if (f.hair === "Mittel") back += shape("M65 58 C61 84 62 100 66 110 H134 C138 100 139 84 135 58 Z", hair);
-  if (f.hair === "Dutt") back += `<circle cx="100" cy="17" r="13" fill="${hair}"/><circle cx="100" cy="17" r="13" fill="url(#${id}v)"/>`;
+  if (f.hair === "Lang") back += shape("M66 52 C58 96 60 126 66 142 Q100 150 134 142 C140 126 142 96 134 52 Z", hair);
+  if (f.hair === "Mittel") back += shape("M66 52 C59 84 60 100 67 112 Q100 118 133 112 C140 100 141 84 134 52 Z", hair);
+  if (f.hair === "Dutt") back += shape("M86 14 a14 13 0 1 1 28 0 a14 13 0 1 1 -28 0 Z", hair);
 
-  // Körper
-  out += limb(legs, 21, skin) + limb(legsR, 21, skin) + arm + `<g transform="translate(200 0) scale(-1 1)">${arm}</g>`;
-  out += shape("M91 92 H109 V122 Q100 132 91 122 Z", skin) + `<path d="M92 108 Q100 114 108 108" fill="none" stroke="${EDGE}" stroke-width=".9"/>`;
-  const { top, layer, bottom, socks, shoes, acc } = look;
-
+  // Beine, Füße
+  const leg = shape("M72 226 H97 L94 384 H73 Z", skin, "", { ink: skinLine, w: 2 });
+  out += leg + flip(leg);
   if (socks) {
-    const high = socks.hockey?.type === "Stutzen" ? 304 : 344;
-    out += limb(`M84.600 ${high} L83 386`, 25, col(socks)) + limb(`M115.400 ${high} L117 386`, 25, col(socks));
-    if (high === 304) out += `<path d="M72 314h25M103 314h25" stroke="#fff" stroke-width="4" opacity=".8"/>`;
+    const c = cut(socks, "socks"), high = socks.hockey?.type === "Stutzen" ? 300 : 346;
+    const s = shape(`M70 ${high} H97 L95 390 H71 Z`, c.main, `<rect x="66" y="${high}" width="36" height="7" fill="${high === 300 ? "#ffffff" : mix(c.main, INK, .18)}"/>` + (high === 300 ? "" : ribs(68, high, 32, 7, seamOf(c.main))));
+    out += s + flip(s);
   }
-  // Schuhe
+  const foot = socks ? cut(socks, "socks").main : skin;
   if (shoes) {
-    const c = col(shoes), smart = has(shoes, /loafer|leder|oxford|derby|budapester|pumps|anzug/), boot = has(shoes, /stiefel|boot/);
-    if (boot) out += limb("M83.500 350 L83 390", 28, c) + limb("M116.500 350 L117 390", 28, c);
-    const s = "M71 380 H96 V400 H62 Q58 390 71 380 Z", r = "M129 380 H104 V400 H138 Q142 390 129 380 Z";
-    out += shape(s, c) + shape(r, c);
-    out += `<path d="M60 401 H97 M103 401 H140" stroke="${smart ? "#1a1311" : "#a9d4ff"}" stroke-width="5"/><path d="M60 404 H97 M103 404 H140" stroke="${EDGE}" stroke-width="1"/>`;
-    if (!smart) out += `<path d="M75 385l12 3M74 390l12 3M125 385l-12 3M126 390l-12 3" stroke="#fff" stroke-width="1.800"/>`;
-  } else out += shape("M72 380 H95 V402 H64 Q60 392 72 380 Z", skin) + shape("M128 380 H105 V402 H136 Q140 392 128 380 Z", skin);
+    const c = cut(shoes, "shoes").main, smart = has(shoes, /loafer|leder|oxford|derby|budapester|pumps|anzug/), boot = has(shoes, /stiefel|boot/);
+    const lace = lightness(c) > .75 ? "#8d8d96" : "#ffffff";
+    const s = (boot ? shape("M68 344 H98 V392 H68 Z", c) : "")
+      + shape("M72 377 Q84 372 96 377 L98 398 H58 Q57 386 72 377 Z", c, smart ? line("M66 388 Q80 380 97 387", seamOf(c)) : `<path d="M55 401 Q56 384 70 389 Q74 394 72 402 Z" fill="${mix(c, "#ffffff", .3)}"/>` + line("M76 381 L92 383 M74 386 L92 388 M74 391 L92 393", lace, 2))
+      + shape(smart ? "M57 397 H98 V403 H57 Z" : "M56 396 H98.500 V405 Q76 408 57 405 Q54 400 56 396 Z", smart ? "#2a1d18" : "#ffffff", "", { shade: .1 });
+    out += s + flip(s);
+  } else {
+    const s = shape("M74 378 H95 L97 398 Q97 404 90 404 H66 Q58 403 62 395 Q68 388 74 378 Z", foot, "", { ink: socks ? INK : skinLine, w: 2 }) + (socks ? "" : line("M66 397 v4 M71 397 v5", skinLine, 1.3));
+    out += s + flip(s);
+  }
 
   // Unten. Ohne Hose trägt der Avatar graue Shorts, damit er nie nackt ist.
-  const b = bottom || { name: "short", category: "Hose", color: "Grau", none: true };
-  const dress = b.category === "Kleid & Rock" && has(b, /kleid|dress/) ;
-  const denim = dress || b.category === "Kleid & Rock" ? "" : fabric(skinOf(bottom, "bottom"), 50, 220, 100, has(b, /short|kurz|bermuda/) || b.hockey ? 76 : 172);
-  if (b.category === "Kleid & Rock") out += shape(dress ? "M66 205 H134 L156 318 H44 Z" : "M66 218 H134 L150 302 H50 Z", col(b)) + `<path d="M84 240 L76 296 M116 240 L124 296" ${FOLD}/>`;
-  else if (b.hockey || has(b, /short|kurz|bermuda/)) out += shape("M65 222 H135 L141 294 H104 L100 254 L96 294 H59 Z", col(b), denim) + `<path d="M100 226 V254" ${FOLD}/>`;
-  else if (has(b, /weit|wide|baggy|marlene|cargo/)) out += shape("M65 222 H135 L148 392 H105 L100 258 L95 392 H52 Z", col(b), denim) + `<path d="M100 226 V258${denim ? "" : " M76 260 L72 380 M124 260 L128 380"}" ${FOLD}/>`;
-  else out += shape("M65 222 H135 L133 388 H104 L100 258 L96 388 H67 Z", col(b), denim) + `<path d="M100 226 V258 M82 300 l8 4 M118 300 l-8 4" ${FOLD}/>`;
-
-  // Oberteil
-  const t = top || (dress ? { ...b, name: "" } : { name: "", color: layer ? "Weiß" : "Grau" });
-  const shirt = has(t, /hemd|bluse|oxford|polo/) && !has(t, /t-shirt/);
-  const topUrl = skinOf(top, "top"), topCloth = fabric(topUrl, 57, 118, 86, 116);
-  out += sleeves(col(t), has(t, /hemd|bluse|oxford|lang|sleeve|fleece/) && !has(t, /kurz|t-shirt|unterhemd|sleeveless/), 25, fabric(topUrl, 45, 130, 0, 104, 40)) + torso(col(t), dress && !top ? 214 : 232, topCloth);
-  if (shirt && !topCloth) out += `<path d="M100 128 V230" ${FOLD}/>` + shape("M84 118 L100 131 L90 141 L78 124 Z", col(t)) + shape("M116 118 L100 131 L110 141 L122 124 Z", col(t))
-    + [150, 172, 194].map(y => `<circle cx="103" cy="${y}" r="1.600" fill="rgba(0,0,0,.45)"/>`).join("");
-  const number = /^\d{1,4}$/.test(t.hockey?.number || "") ? t.hockey.number : "";
-  if (t.hockey && !topCloth) out += `<path d="M61 134 L66 170 M139 134 L134 170" stroke="#fff" stroke-width="4" opacity=".85"/>`
-    + (number ? `<text x="100" y="188" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="700" font-size="36" fill="${["Weiß", "Gelb", "Beige", "Hellblau", "Rosa"].includes(t.color) ? "#1b1b1b" : "#fff"}">${number}</text>` : "");
-
-  // Drüber
-  if (layer) {
-    const c = col(layer), blazer = has(layer, /blazer|sakko/), hood = has(layer, /hoodie|kapuze/);
-    const layerUrl = skinOf(layer, "layer"), cloth = hem => fabric(layerUrl, 57, 118, 86, hem - 116);
-    out += sleeves(c, !has(layer, /weste/), 29, fabric(layerUrl, 45, 130, 0, 100, 40));
-    if (layer.category === "Jacke" || blazer || has(layer, /cardigan|strickjacke|jacke|weste|zip/)) {
-      const hem = has(layer, /mantel|parka/) ? 306 : 240;
-      out += shape(`M82 118 L59 130 L62 170 L60 ${hem} H91 L93 176 Z`, c, cloth(hem)) + shape(`M118 118 L141 130 L138 170 L140 ${hem} H109 L107 176 Z`, c, cloth(hem));
-      if (blazer || hem > 240) out += shape("M82 118 L74 142 L82 146 L93 178 Z", c) + shape("M118 118 L126 142 L118 146 L107 178 Z", c);
-      else out += [186, 204, 222].map(y => `<circle cx="87" cy="${y}" r="2" fill="rgba(0,0,0,.4)"/>`).join("");
-    } else {
-      out += shape("M80 118 Q100 134 120 118 L142 130 L137 170 L138 240 H62 L63 170 L58 130 Z", c, cloth(240)) + `<path d="M63 232 H137" ${FOLD}/>`;
-      if (hood && !layerUrl) out += shape("M76 122 Q100 150 124 122 Q118 108 100 118 Q82 108 76 122 Z", c) + `<path d="M94 138 V160 M106 138 V160" stroke="#fff" stroke-width="2"/>` + `<path d="M80 224 L86 200 H114 L120 224 Z" ${FOLD}/>`;
-    }
+  const b = bottom || { name: "shorts", category: "Hose", color: "Grau", styles: [] };
+  const skirt = b.category === "Kleid & Rock", dress = skirt && has(b, /kleid|dress/), bc = cut(b, "bottom"), bs = seamOf(bc.main);
+  if (skirt) out += shape(dress ? "M66 200 H134 L156 316 Q100 328 44 316 Z" : "M66 218 H134 L152 300 Q100 311 48 300 Z", bc.main, stripes(bc.bands, 40, 200, 120, 122) + line("M84 244 L74 306 M100 240 V312 M116 244 L126 306", bs));
+  else {
+    const d = bc.short ? { weit: "M63 217 H137 L147 300 Q126 306 104 301 L100 262 L96 301 Q74 306 53 300 Z", eng: "M65 217 H135 L136 290 Q120 294 103 290 L100 258 L97 290 Q80 294 64 290 Z" }[bc.fit] || "M64 217 H136 L142 296 Q124 301 104 297 L100 260 L96 297 Q76 301 58 296 Z"
+      : { weit: "M63 217 H137 C143 262 147 326 149 391 Q127 398 104 392 L100 270 L96 392 Q73 398 51 391 C53 326 57 262 63 217 Z", eng: "M65 217 H135 C137 262 132 326 129 384 Q117 388 106 384 L100 262 L94 384 Q83 388 71 384 C68 326 63 262 65 217 Z" }[bc.fit]
+        || "M64 217 H136 C139 262 137 326 137 389 Q121 394 105 389 L100 266 L95 389 Q79 394 63 389 C63 326 61 262 64 217 Z";
+    const stitch = bc.denim ? "#d99a45" : bs, dash = bc.denim ? 'stroke-dasharray="3 2.200"' : "", wash = mix(bc.main, "#ffffff", lightness(bc.main) < .3 ? .14 : .38), end = bc.short ? 296 : bc.fit === "eng" ? 384 : 390;
+    let inner = stripes(bc.bands, 50, 217, 100, 180);
+    if (bc.denim && !bc.short) inner += `<path d="M72 256 Q84 250 88 268 Q90 312 82 338 Q70 340 69 306 Z M128 256 Q116 250 112 268 Q110 312 118 338 Q130 340 131 306 Z" fill="${wash}" opacity=".75"/>`;
+    inner += line("M100 230 V268", bs, 1.8) + line("M107 230 V246 Q106 253 101 254", stitch, 1.3, dash) + line("M66 234 Q80 246 86 230 M134 234 Q120 246 114 230", bs, 1.7);
+    if (bc.denim) inner += line("M67 238 Q82 250 89 231 M133 238 Q118 250 111 231", stitch, 1.2, dash);
+    inner += line(`M50 ${end - 7} Q76 ${end - 1} 98 ${end - 6} M102 ${end - 6} Q124 ${end - 1} 150 ${end - 7}`, stitch, 1.4, dash);
+    if (!bc.short && bc.fit !== "eng") inner += line("M66 356 q9 6 17 2 M72 369 q8 4 15 0 M134 356 q-9 6 -17 2 M128 369 q-8 4 -15 0", bs, 1.5) + line("M88 276 q-7 7 -14 7 M112 276 q7 7 14 7", bs, 1.5);
+    if (bc.cargo) inner += line("M54 296 h22 v28 h-23 M54 304 h22 M146 296 h-22 v28 h23 M146 304 h-22", bs, 1.7);
+    out += shape(d, bc.main, inner);
+    const belt = bc.waist || mix(bc.main, INK, .12);
+    out += shape("M63 216 Q100 222 137 216 L137.500 227 Q100 233 62.500 227 Z", belt, "", { w: 2.2, shade: 0 });
+    if (bc.waist) out += `<rect x="93" y="219.500" width="14" height="10.500" rx="2" fill="none" stroke="#e2c063" stroke-width="2.200"/>`;
+    else if (bc.sweat) out += line("M97 224 V244 M103 224 V240", "#ffffff", 1.8);
+    else out += `<circle cx="100" cy="225" r="1.900" fill="${stitch}"/>`;
   }
 
-  // Ab hier der Kopf. Er sitzt verkleinert auf dem gestreckten Körper, wie bei einer Modezeichnung.
+  // Arme mit Hand. Der rechte ist gespiegelt.
+  const arm = shape("M66 128 C54 140 48 172 45 208 Q40 220 42 231 Q46 241 54 237 Q61 231 60 212 C63 186 68 166 76 150 Z", skin, "", { ink: skinLine, w: 2 }) + line("M58 215 Q63 222 58 228", skinLine, 1.7);
+  out += arm + flip(arm);
+
+  // Oberteile. `big` ist die Lage drüber: etwas weiter und länger.
+  const wear = (i, c, big) => {
+    const seam = seamOf(c.main), g = big ? 2 : 0, hem = (c.long ? 300 : 230) + g * 2, dark = c.collar || mix(c.main, INK, .22);
+    const cloth = (x, w) => stripes(c.bands, x, 122, w, hem - 122);
+    let s = "";
+    if (c.sleeve !== "ohne") {
+      const d = c.sleeve === "lang" ? `M${68 - g} 122 C${54 - g} 130 ${46 - g} 172 ${41 - g} 208 Q${51 - g} 214 ${63 + g} 210 C66 186 71 168 80 150 Z`
+        : `M${68 - g} 122 C${55 - g} 129 ${48 - g} 150 ${44 - g} 172 Q${55 - g} 179 ${70 + g} 176 L80 148 Z`;
+      const cuff = c.sleeve === "lang"
+        ? c.knit || c.hood ? `<path d="M36 200 Q51 206 68 201 V216 H34 Z" fill="${dark}"/>` + ribs(36, 203, 32, 12, seamOf(dark)) : line("M38 202 Q51 208 68 203", seam)
+        : line("M40 166 Q55 173 74 170", seam);
+      const left = shape(d, c.main, cloth(30, 60) + cuff + (c.sleeve === "lang" ? line("M52 172 q6 3 11 0", seam, 1.4) : ""));
+      s += left + flip(left);
+      if (i.hockey?.type === "Trikot") { const white = `<path d="M${46 - g} 160 Q58 167 74 164" fill="none" stroke="#fff" stroke-width="5"/>`; s += white + flip(white); }
+    }
+    const body = c.sleeve === "ohne" ? `M78 118 Q100 134 122 118 L132 122 Q130 142 138 156 L137 ${hem} Q100 ${hem + 7} 63 ${hem} L62 156 Q70 142 68 122 Z`
+      : `M80 117 Q100 132 120 117 L${140 + g} 126 Q${139 + g} 150 ${137 + g} 164 L${138 + g} ${hem} Q100 ${hem + 7} ${62 - g} ${hem} L${63 - g} 164 Q${61 - g} 150 ${60 - g} 126 Z`;
+    let inner = cloth(50, 100);
+    if (c.side) inner += [0, 1].map(m => { const p = `<path d="M56 146 Q74 160 75 ${hem - 40} L78 ${hem + 9} H50 Z" fill="${c.side}"/>` + line(`M60 148 Q75 160 75.500 ${hem - 40} L78 ${hem + 9}`, mix(c.side, c.main, .3), 1.3); return m ? flip(p) : p; }).join("");
+    if (c.knit || c.hood) inner += `<path d="M50 ${hem - 9} Q100 ${hem - 2} 150 ${hem - 9} V${hem + 12} H50 Z" fill="${c.bands ? dark : mix(c.main, INK, .14)}"/>` + ribs(56, hem - 6, 90, 14, seam);
+    else inner += line(`M56 ${hem - 6} Q100 ${hem + 1} 144 ${hem - 6}`, seam, 1.4);
+    const number = /^\d{1,4}$/.test(i.hockey?.number || "") ? i.hockey.number : "";
+    if (number) inner += `<text x="100" y="190" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="800" font-size="${number.length > 2 ? 26 : 38}" fill="${lightness(c.main) > .6 ? INK : "#ffffff"}">${number}</text>`;
+    else inner += print(c.art, 70, 134, 60, hem - 152, 9);
+    inner += line(`M70 ${hem - 26} q8 5 15 2 M130 ${hem - 34} q-7 6 -14 4`, seam, 1.4);
+    if (c.open) {
+      // Offen getragen: zwei Hälften, dazwischen bleibt das Teil darunter sichtbar
+      const half = shape(`M80 116 L${60 - g} 126 Q${61 - g} 150 ${63 - g} 164 L${61 - g} ${hem} Q78 ${hem + 5} 90 ${hem + 4} L92 168 Z`, c.main,
+        cloth(50, 50) + (c.side ? `<path d="M56 146 Q72 160 73 ${hem} H50 Z" fill="${c.side}"/>` : "") + line(`M68 ${hem - 34} h14`, seam, 1.8) + (c.blazer ? "" : line(`M87 170 L85 ${hem + 4}`, seam, 1.3)));
+      s += half + flip(half);
+      const lapel = c.blazer || c.long ? shape("M80 116 L70 142 L78 146 L73 151 L92 180 Z", mix(c.main, "#ffffff", .08)) : c.hood ? "" : shape("M80 115 L73 124 L86 142 L90 131 Z", dark);
+      return s + lapel + flip(lapel) + (c.hood ? shape("M72 122 Q78 106 100 108 Q122 106 128 122 Q118 132 108 124 Q100 120 92 124 Q82 132 72 122 Z", c.main) : "");
+    }
+    s += shape(body, c.main, inner);
+    const pull = `<path d="M100 157 v7" stroke="#d8d8de" stroke-width="3" stroke-linecap="round"/>`;
+    if (c.half || c.zip) {
+      const end = c.half ? 158 : hem + 3, tape = c.collar || (c.side || mix(c.main, INK, .35));
+      s += `<path d="M97 124 H103 V${end} H97 Z" fill="${tape}" stroke="${INK}" stroke-width="1.400"/>` + pull
+        + shape("M79 119 Q80 108 88 105 L99 126 L96 134 Z", c.main, line("M81 110 L97 131", tape, 2.4)) + shape("M121 119 Q120 108 112 105 L101 126 L104 134 Z", c.main, line("M119 110 L103 131", tape, 2.4));
+    } else if (c.shirt || c.polo) {
+      const end = c.polo ? 156 : hem + 3;
+      s += line(`M96 130 V${end} M104 130 V${end}`, seam, 1.4) + [142, 154, ...(c.polo ? [] : [174, 194, 214])].map(y => `<circle cx="100" cy="${y}" r="1.900" fill="#fff" stroke="${INK}" stroke-width=".9"/>`).join("")
+        + shape("M80 116 L100 130 L89 143 L75 123 Z", mix(c.main, "#ffffff", .1)) + shape("M120 116 L100 130 L111 143 L125 123 Z", mix(c.main, "#ffffff", .1))
+        + (c.shirt ? line("M112 158 h15 v14 q-7 5 -15 0 Z", seam, 1.5) : "");
+    } else if (c.hood) {
+      s += shape("M72 122 Q76 104 100 106 Q124 104 128 122 Q116 142 100 140 Q84 142 72 122 Z M84 119 Q100 134 116 119 Q100 112 84 119 Z", c.main, "", { shade: .1 })
+        + line("M92 138 V160 M108 138 V157", "#ffffff", 2.4) + line(`M76 ${hem - 14} L84 ${hem - 38} H116 L124 ${hem - 14}`, seam, 1.8);
+    } else s += shape("M80 116 Q100 131 120 116 L124 120 Q100 140 76 120 Z", dark, c.knit ? ribs(76, 114, 48, 24, seamOf(dark)) : "", { w: 2.2, shade: 0 });
+    return s;
+  };
+  out += shape("M89 92 H111 V121 Q100 132 89 121 Z", skin, `<path d="M86 90 H114 V108 Q100 118 86 108 Z" fill="${INK}" opacity=".18"/>`, { ink: skinLine, w: 2, shade: 0 });
+  const under = top || (dress ? { ...b, name: "kleid ärmellos", photoId: "" } : { name: "t-shirt", category: "Oberteil", color: layer ? "Weiß" : "Grau" });
+  const topCut = cut(under, "top");
+  if (dress && !top) Object.assign(topCut, { main: bc.main, bands: null });
+  const layerCut = layer && cut(layer, "layer");
+  // Unter einem geschlossenen Pullover ist vom Oberteil nichts zu sehen
+  if (!layer || layerCut.open || layerCut.sleeve === "ohne") out += wear(under, topCut, false);
+  if (layer) out += wear(layer, layerCut, true);
+
+  // Ab hier der Kopf
   const body = out;
   out = "";
-  const HEAD = "M68 54 C67 22 133 22 132 54 C132 76 126 92 111 104 Q100 111 89 104 C74 92 68 76 68 54 Z";
-  out += `<path d="M69 58 q-6 -2 -4 9 q1 7 6 7 Z M131 58 q6 -2 4 9 q-1 7 -6 7 Z" fill="${skin}" stroke="${EDGE}" stroke-width=".7"/>` + shape(HEAD, skin)
-    + `<path d="M72 74 Q80 88 91 96 M128 74 Q120 88 109 96" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="1.4" stroke-linecap="round"/><g clip-path="url(#${id}k)">`;
-  if (f.beard === "Vollbart") out += `<path d="M68 66 C70 98 84 109 100 109 C116 109 130 98 132 66 C126 80 116 80 100 80 C84 80 74 80 68 66 Z" fill="${hair}"/>`;
-  if (f.beard === "Dreitagebart") out += `<path d="M69 70 C72 98 85 107 100 107 C115 107 128 98 131 70 C124 82 114 81 100 81 C86 81 76 82 69 70 Z" fill="${hair}" opacity=".28"/>`;
-  if (f.beard === "Schnurrbart") out += `<path d="M86 85 Q93 78 100 82 Q107 78 114 85 Q107 87 100 85 Q93 87 86 85 Z" fill="${hair}"/>`;
-  out += "</g>";
-  const brow = f.hair === "Glatze" ? "#3d2a20" : hair;
-  out += `<path d="M77 65 Q86 57 95 66 Q86 70 77 65 Z M123 65 Q114 57 105 66 Q114 70 123 65 Z" fill="#f4f7ff"/><g fill="#8fb4ff" stroke="#1b2140" stroke-width="1.6"><circle cx="86.500" cy="64" r="3.200"/><circle cx="113.500" cy="64" r="3.200"/></g>`
-    + `<path d="M76 65 Q86 56 95.500 66 M124 65 Q114 56 104.500 66" fill="none" stroke="#1b1b26" stroke-width="1.500" stroke-linecap="round"/>`
-    + `<path d="M76 55 Q86 50 95 55 M124 55 Q114 50 105 55" fill="none" stroke="${brow}" stroke-width="2.400" stroke-linecap="round"/>`
-    + `<path d="M101 62 L103 79 Q100 82 96 80" fill="none" stroke="rgba(10,14,30,.3)" stroke-width="1.300" stroke-linecap="round"/>`
-    + `<path d="M90 91 Q96 88.500 100 90 Q104 88.500 110 91 Q100 97 90 91 Z" fill="#8d4540" opacity=".8"/><path d="M90 91 Q100 92.500 110 91" fill="none" stroke="#5a2523" stroke-width="1"/>`;
+  const cap = acc && has(acc, /cap|kappe|hut/), beanie = acc && has(acc, /mütze|beanie/), hat = cap || beanie;
+  const HEAD = "M67 54 C66 18 134 18 133 54 C133 80 124 95 111 104 Q100 110 89 104 C76 95 67 80 67 54 Z";
+  const ear = shape("M69 58 Q58 54 60 66 Q62 77 71 75 Z", skin, "", { ink: skinLine, w: 2, shade: 0 });
+  out += ear + flip(ear);
+  let onSkin = `<circle cx="78" cy="83" r="6" fill="#e8615a" opacity=".22"/><circle cx="122" cy="83" r="6" fill="#e8615a" opacity=".22"/>`;
+  if (f.beard === "Vollbart") onSkin += `<path d="M62 66 C64 104 84 114 100 114 C116 114 136 104 138 66 C130 80 118 82 111 82 Q100 78 89 82 C82 82 70 80 62 66 Z" fill="${hair}"/>`;
+  if (f.beard === "Dreitagebart") onSkin += `<path d="M62 70 C64 104 84 114 100 114 C116 114 136 104 138 70 C126 84 116 82 100 82 C84 82 74 84 62 70 Z" fill="${hair}" opacity=".25"/>`;
+  out += shape(HEAD, skin, onSkin, { ink: skinLine, w: 2.2, shade: .1, dx: -5, dy: -2 });
+  const brow = f.hair === "Glatze" ? "#3d2a20" : mix(hair, INK, .25), dim = f.beard === "Vollbart" ? "#f3c9b8" : "#7d2f35";
+  const eye = `<ellipse cx="86" cy="66" rx="5.600" ry="6.600" fill="#fff" stroke="${INK}" stroke-width="1.600"/><ellipse cx="86.800" cy="66.800" rx="3.300" ry="4.200" fill="#3b2a24"/><circle cx="85.600" cy="64.800" r="1.300" fill="#fff"/>` + line("M79.500 62.500 Q86 56.500 92 62", INK, 2);
+  out += eye + `<g transform="translate(28 0)">${eye}</g>` + line("M78 53 Q86 48.500 93 52 M122 53 Q114 48.500 107 52", brow, 3.4)
+    + line("M100 70 Q104 77 98.500 78", skinLine, 1.8);
+  if (f.beard === "Schnurrbart") out += `<path d="M85 87 Q92 79 100 83 Q108 79 115 87 Q107 89 100 86.500 Q93 89 85 87 Z" fill="${hair}" stroke="${INK}" stroke-width="1.200"/>`;
+  out += line("M91 90 Q101 97 110 88.500", dim, 2.2);
+
   const hairTop = {
-    Kurz: "M65 60 C58 22 84 12 106 15 C136 16 142 36 135 60 C132 46 126 40 116 40 C98 43 84 38 76 42 C69 46 68 52 65 60 Z",
-    Mittel: "M64 66 C56 22 82 13 100 14 C124 13 144 24 136 66 C132 50 122 38 104 32 C90 44 72 46 64 66 Z",
-    Lang: "M64 72 C56 22 82 13 100 14 C124 13 144 24 136 72 C132 50 118 38 100 31 C84 38 68 50 64 72 Z",
-    Dutt: "M66 56 C64 26 84 20 100 20 C116 20 136 26 134 56 C128 40 114 34 100 34 C86 34 72 40 66 56 Z",
-    Raspel: "M67 52 C66 28 84 22 100 22 C116 22 134 28 133 52 C126 38 114 34 100 34 C86 34 74 38 67 52 Z",
+    Kurz: "M66 58 C57 22 82 9 104 12 C134 11 145 34 134 58 C132 46 126 40 116 39 C100 43 86 38 77 41 C70 45 68 51 66 58 Z",
+    Mittel: "M64 70 C54 22 82 9 100 11 C124 9 146 24 136 70 C133 52 122 40 104 32 C92 44 72 48 64 70 Z",
+    Lang: "M64 76 C54 22 82 9 100 11 C124 9 146 24 136 76 C133 52 118 40 100 31 C84 40 67 52 64 76 Z",
+    Dutt: "M66 56 C62 24 84 15 100 15 C116 15 138 24 134 56 C128 40 114 33 100 33 C86 33 72 40 66 56 Z",
+    Raspel: "M67 53 C65 26 84 19 100 19 C116 19 135 26 133 53 C126 39 114 35 100 35 C86 35 74 39 67 53 Z",
   }[f.hair];
-  if (hairTop) out += `<path d="${hairTop}" fill="${hair}"${f.hair === "Raspel" ? ' opacity=".75"' : ""}/><path d="${hairTop}" fill="url(#${id}v)"/>`;
-  if (hairTop && f.hair !== "Raspel") out += `<path d="M76 32 Q90 20 112 23 M80 37 Q94 27 118 30" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.600" stroke-linecap="round"/>`;
-  if (f.hair === "Locken") out += [[68, 48], [72, 34], [84, 24], [99, 20], [114, 23], [127, 33], [132, 47], [84, 38], [100, 35], [116, 38]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="11" fill="${hair}"/>`).join("");
+  let locks = "";
+  if (hairTop) locks += shape(hairTop, f.hair === "Raspel" ? mix(hair, skin, .3) : hair, f.hair === "Raspel" || f.hair === "Locken" ? "" : line("M78 29 Q92 18 112 21 M84 35 Q96 28 116 31", mix(hair, "#ffffff", .28), 2));
+  if (f.hair === "Locken") {
+    // Erst alle Konturen, dann alle Flächen: So verschmelzen die Locken zu einer Form
+    const curls = [[68, 54, 9], [66, 42, 10], [72, 29, 11], [84, 20, 11], [99, 16, 11], [114, 19, 11], [127, 28, 11], [134, 42, 10], [132, 54, 9], [80, 38, 9], [92, 34, 9], [106, 34, 9], [120, 38, 9]];
+    const dots = (r, c) => curls.map(([x, y, s]) => `<circle cx="${x}" cy="${y}" r="${s + r}" fill="${c}"/>`).join("");
+    locks = dots(2.4, INK) + dots(0, hair) + line("M70 34 q6 -6 11 0 M90 22 q6 -6 11 0 M112 26 q6 -5 10 1 M84 38 q5 -5 9 0 M106 36 q5 -5 9 0", mix(hair, "#ffffff", .25), 1.8);
+  }
+  // Unter Cap und Mütze schaut nur an den Seiten Haar heraus
+  if (hat && locks) { defs += `<clipPath id="${id}h"><rect x="40" y="56" width="120" height="60"/></clipPath>`; locks = `<g clip-path="url(#${id}h)">${locks}</g>`; }
+  out += locks;
+
   const shades = acc && has(acc, /brille/);
   if (f.glasses === "Visier" && !shades) {
-    const visor = "M65 55 Q100 47 135 55 L133 70 Q118 79 105 71 Q100 68 95 71 Q82 79 67 70 Z";
-    out += `<path d="${visor}" fill="#0d1022"/><path d="${visor}" fill="url(#${id}m)" fill-opacity=".62" stroke="#0d1022" stroke-width="1.200"/><path d="M70 58.500 Q100 51.500 130 58.500" fill="none" stroke="#fff" stroke-width="1.800" stroke-linecap="round" opacity=".9"/><path d="M77 61 L85 60 L79 72 L73 71 Z" fill="#fff" opacity=".3"/>`;
+    const visor = "M64 56 Q100 47 136 56 L134 72 Q118 82 105 73 Q100 70 95 73 Q82 82 66 72 Z";
+    out += shape(visor, `url(#${id}g)`, `<path d="M76 50 L88 50 L78 82 L66 82 Z M94 50 h4 l-10 32 h-4 Z" fill="#fff" opacity=".45"/>`, { shade: 0 });
   } else if (f.glasses !== "Ohne" || shades) {
-    const g = shades ? `fill="${acc.color ? col(acc) : "#1b1b1b"}"` : 'fill="rgba(255,255,255,.25)"', s = 'stroke="#1b1b1b" stroke-width="2.400"';
-    out += (f.glasses === "Eckig" || shades ? `<rect x="74" y="56" width="23" height="17" rx="3" ${g} ${s}/><rect x="103" y="56" width="23" height="17" rx="3" ${g} ${s}/>`
-      : `<circle cx="86" cy="64" r="11" ${g} ${s}/><circle cx="114" cy="64" r="11" ${g} ${s}/>`) + `<path d="M97 63 H103 M74 62 L67 60 M126 62 L133 60" ${s}/>`;
+    const g = shades ? `fill="${acc.color && acc.color !== "Bunt" ? cut(acc, "acc").main : "#1b1b1b"}"` : 'fill="#fff" fill-opacity=".18"', s = `stroke="${INK}" stroke-width="2.800"`;
+    out += (f.glasses === "Eckig" || shades ? `<rect x="73" y="56" width="25" height="20" rx="4" ${g} ${s}/><rect x="102" y="56" width="25" height="20" rx="4" ${g} ${s}/>`
+      : `<circle cx="86" cy="66" r="12" ${g} ${s}/><circle cx="114" cy="66" r="12" ${g} ${s}/>`) + line("M98 64 Q100 62 102 64 M74 63 L67 61 M126 63 L133 61", INK, 2.8);
   }
   // Accessoire nach Namen. Was keinem Stichwort entspricht, zeichnet der Avatar nicht. Kopfbedeckungen gehören zum Kopf, alles andere zum Körper.
   let worn = "";
   if (acc && !shades) {
-    const c = col(acc);
-    if (has(acc, /mütze|beanie/)) out += shape("M64 48 C62 14 84 8 100 8 C116 8 138 14 136 48 Z", c) + shape("M62 40 H138 V52 H62 Z", c);
-    else if (has(acc, /cap|kappe|hut/)) {
-      // Von vorn: Kuppel, Knopf und ein Schirm, der über die Stirn nach vorn zeigt. Das Foto passt genau darauf.
-      const cloth = fabric(skinOf(acc, "cap"), 62, 5, 76, 58);
-      out += shape("M66 45 C63 13 84 6 100 6 C116 6 137 13 134 45 Q100 38 66 45 Z", c, cloth) + shape("M66 42 Q100 34 134 42 Q143 51 133 58 Q100 68 67 58 Q57 51 66 42 Z", c, cloth)
-        + `<path d="M66 43 Q100 35 134 43" fill="none" stroke="rgba(10,14,30,.45)" stroke-width="1.6"/><path d="M68 56 Q100 65 132 56" fill="none" stroke="rgba(255,255,255,.3)" stroke-width="1"/><ellipse cx="100" cy="6.500" rx="4" ry="1.800" fill="${cloth ? "#3a3c42" : c}" stroke="${EDGE}" stroke-width=".7"/>`
-        + (cloth ? "" : `<path d="M100 8 V37 M82 10 Q76 24 76 39 M118 10 Q124 24 124 39" ${FOLD}/>`);
+    const ac = cut(acc, cap ? "cap" : "acc"), c = ac.main, seam = seamOf(c);
+    if (beanie) out += shape("M64 46 C60 8 84 2 100 2 C116 2 140 8 136 46 Z", c, stripes(ac.bands, 60, 0, 80, 46) + ribs(64, 6, 72, 32, seam)) + shape("M61 36 Q100 28 139 36 V51 Q100 43 61 51 Z", mix(c, "#ffffff", .1), ribs(60, 28, 82, 26, seam));
+    else if (cap) {
+      // Von vorn: Kuppel aus Stoffbahnen mit Knopf, darunter der Schirm
+      const rim = ac.brim || c;
+      out += shape("M64 50 C58 12 82 0 100 0 C118 0 142 12 136 50 Q100 38 64 50 Z", c, line("M100 2 V42 M82 4 Q71 22 72 48 M118 4 Q129 22 128 48", seam, 1.5) + `<circle cx="84" cy="14" r="1.500" fill="${seam}"/><circle cx="116" cy="14" r="1.500" fill="${seam}"/>` + print(ac.art, 67, 5, 66, 37, 15))
+        + shape("M62 47 Q100 34 138 47 Q149 57 139 63 Q100 50 61 63 Q51 57 62 47 Z", rim, line("M59 57 Q100 44 141 57", seamOf(rim), 1.4) + line("M64 52 Q100 39 136 52", seamOf(rim), 1.1), { shade: .12 })
+        + `<ellipse cx="100" cy="0" rx="4.500" ry="2.400" fill="${c}" stroke="${INK}" stroke-width="2"/>`;
     }
-    else if (has(acc, /schal|tuch/)) worn += shape("M108 118 L122 122 L118 184 H102 Z", c) + shape("M76 106 Q100 122 124 106 L128 122 Q100 142 72 122 Z", c);
-    else if (has(acc, /tasche|beutel|bag|rucksack/)) worn += `<path d="M74 124 L140 236" fill="none" stroke="${c}" stroke-width="5"/>` + shape("M128 226 H172 L176 282 H124 Z", c);
-    else if (has(acc, /gürtel/)) worn += shape("M64 222 H136 V231 H64 Z", c) + `<rect x="94" y="221" width="12" height="11" fill="none" stroke="#d9c27a" stroke-width="2.400"/>`;
-    else if (has(acc, /krawatte/)) worn += shape("M95 130 H105 L103 140 L109 192 L100 202 L91 192 L97 140 Z", c);
-    else if (has(acc, /uhr/)) worn += `<rect x="135" y="212" width="19" height="7" fill="${c}"/><circle cx="144.500" cy="215.500" r="6" fill="#fff" stroke="${EDGE}" stroke-width="2"/>`;
-    else if (has(acc, /kette|anhänger/)) worn += `<path d="M82 122 Q100 160 118 122" fill="none" stroke="${acc.color ? c : "#d9b650"}" stroke-width="3"/>`;
+    else if (has(acc, /schal|tuch/)) worn += shape("M106 122 L122 120 L120 186 H102 Z", c, line("M102 178 H120", seam)) + shape("M74 108 Q100 124 126 108 L130 124 Q100 144 70 124 Z", c, line("M84 118 Q100 130 118 120", seam));
+    else if (has(acc, /tasche|beutel|bag|rucksack/)) worn += line("M72 122 L134 236", INK, 7.5) + line("M72 122 L134 236", c, 4) + shape("M116 226 H160 L163 280 Q139 285 113 280 Z", c, line("M116 242 Q138 252 161 242", seam));
+    else if (has(acc, /gürtel/)) worn += shape("M62 217 Q100 223 138 217 V228 Q100 234 62 228 Z", c) + `<rect x="93" y="219" width="14" height="11" rx="2" fill="none" stroke="#e2c063" stroke-width="2.400"/>`;
+    else if (has(acc, /krawatte/)) worn += shape("M95 130 H105 L103 140 L110 192 L100 203 L90 192 L97 140 Z", c, stripes(ac.bands, 88, 130, 24, 74));
+    else if (has(acc, /uhr/)) worn += shape("M137 204 L157 202 L158 210 L139 212 Z", c) + `<circle cx="148" cy="207" r="6.500" fill="#fff" stroke="${INK}" stroke-width="2.400"/>` + line("M148 204 V207 L150.500 208", INK, 1.4);
+    else if (has(acc, /kette|anhänger/)) worn += line("M80 122 Q100 162 120 122", INK, 4.4) + line("M80 122 Q100 162 120 122", acc.color && acc.color !== "Bunt" ? c : "#e2b83e", 2.4);
   }
 
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", bust ? "58 37 84 84" : "30 32 150 408");
+  svg.setAttribute("viewBox", bust ? "48 2 104 104" : "34 0 132 412");
   svg.setAttribute("class", "avatar");
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", label);
-  const headPose = 'transform="translate(100 106) scale(.7) translate(-100 -106)"', bodyPose = 'transform="translate(100 104) scale(.94 1.1) translate(-100 -104)"';
-  svg.innerHTML = `<defs>${defs}<pattern id="${id}" width="18" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="18" height="18" fill="#f6cf2f"/><rect width="6" height="18" fill="#cf2027"/><rect x="6" width="6" height="18" fill="#1f4fa8"/></pattern>`
-    + `<linearGradient id="${id}v"><stop offset="0" stop-color="#fff" stop-opacity=".12"/><stop offset=".22" stop-color="#fff" stop-opacity=".34"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset=".78" stop-color="#0a0e1e" stop-opacity=".2"/><stop offset=".94" stop-color="#0a0e1e" stop-opacity=".34"/><stop offset="1" stop-color="#dfe8ff" stop-opacity=".3"/></linearGradient>`
-    + `<linearGradient id="${id}m" gradientUnits="userSpaceOnUse" x1="55" y1="0" x2="145" y2="30"><stop offset="0" stop-color="#8f7bff"/><stop offset=".3" stop-color="#7fd6ff"/><stop offset=".55" stop-color="#f3f7ff"/><stop offset=".78" stop-color="#ffb3d9"/><stop offset="1" stop-color="#ff7d5c"/></linearGradient>`
-    + `<clipPath id="${id}k"><path d="${HEAD}"/></clipPath></defs><g ${headPose}>${back}</g><g ${bodyPose}>${body}${worn}</g><g ${headPose}>${out}</g>`;
+  const pose = 'transform="translate(100 108) scale(.94) translate(-100 -108)"';
+  svg.innerHTML = `<defs>${defs}<linearGradient id="${id}g" x2="1" y2=".4"><stop offset="0" stop-color="#7c6bff"/><stop offset=".5" stop-color="#6fd3ff"/><stop offset="1" stop-color="#ff9ccf"/></linearGradient></defs><g ${pose}>${back}</g>${body}${worn}<g ${pose}>${out}</g>`;
   return svg;
 }
 

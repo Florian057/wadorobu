@@ -19,6 +19,7 @@ from .db import PHOTO_RE, Store
 MARK = "%% Ab hier gehört die Notiz dir. Alles darüber schreibt Wadorobu neu. %%"
 OWN = re.compile(r"\A---\n(?:(?!---\n).*\n)*?wadorobu: \"?([^\"\n]+)\"?\n")
 # Frühere Style-Namen, wie in app/app.js
+OLD_CATEGORIES = {"Unterhose": "Unterwäsche"}
 OLD_STYLES = {"Alltag": "Casual", "Gemütlich": "Casual", "Streetwear": "Casual", "Schick": "Business"}
 GUIDE = """# Kleiderschrank
 
@@ -47,6 +48,10 @@ def _file_name(text: str) -> str:
     """Erlaubt in Dateisystemen, in Obsidian-Links und in Tabellen."""
     text = unicodedata.normalize("NFC", re.sub(r'[\\/:*?"<>|#^\[\]\x00-\x1f]', " ", text))
     return " ".join(text.split()).strip(". ")[:80].strip(". ") or "Ohne Namen"
+
+
+def _category(value) -> str:
+    return OLD_CATEGORIES.get(_line(value), _line(value))
 
 
 def _style(value) -> str:
@@ -154,13 +159,13 @@ class Vault:
                 body += f"![[Fotos/{photo.name}|300]]\n\n"
             body += f"Liegt in {where(d)}\n"
             notes[f"teil/{i}"] = rel, _front(
-                f"teil/{i}", art="Teil", kategorie=_line(d.get("category")), farbe=_line(d.get("color")), style=styles,
+                f"teil/{i}", art="Teil", kategorie=_category(d.get("category")), farbe=_line(d.get("color")), style=styles,
                 standort=[_link(places[k]) for k in at if k in places], anzahl=sum(at.values()),
                 sport=sport, sportteil=_line((hockey or other).get("type")), nummer=_line(hockey.get("number")), trikotsatz=_line(hockey.get("kit")),
                 getragen=len(dates), zuletzt=dates[-1] if dates else "",
             ) + body
             rows.append((rel.stem.casefold(), "| " + " | ".join([
-                _link(rel, True), _line(d.get("category")), _line(d.get("color")), ", ".join(styles),
+                _link(rel, True), _category(d.get("category")), _line(d.get("color")), ", ".join(styles),
                 " ".join(filter(None, [sport, _line((hockey or other).get("type")), _line(hockey.get("number")), _line(hockey.get("kit"))])), where(d, True),
                 str(sum(at.values())), str(len(dates)), dates[-1] if dates else ""]) + " |"))
 

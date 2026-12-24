@@ -199,8 +199,8 @@ def test_match_learns_and_forgets(tmp_path, monkeypatch):
     assert set(seen("red")["parts"][0]["scores"]) == {"blue"}
 
 
-def test_skin_shows_the_cloth(tmp_path, monkeypatch):
-    """Streifenpulli auf Holzboden: Im Stoff sind die Streifen, aber nichts vom Boden."""
+def test_pattern_reads_the_garment(tmp_path, monkeypatch):
+    """Streifenpulli auf Holzboden: Der Schnitt kennt Streifen und Ärmel, aber nichts vom Boden."""
     pytest.importorskip("cv2")
     from server import skin
     image = Image.new("RGB", (400, 500), "#b07040")
@@ -217,11 +217,22 @@ def test_skin_shows_the_cloth(tmp_path, monkeypatch):
     image.save(out, "JPEG", quality=92)
     c = client(tmp_path)
     pid = c.post("/api/photos", content=out.getvalue(), headers={"content-type": "image/jpeg"}).json()["id"]
-    r = c.get(f"/api/photos/{pid}/skin/layer")
-    cloth = np.asarray(Image.open(io.BytesIO(r.content)).convert("RGB")).astype(int)
-    assert cloth.shape == (236, 180, 3) and len(r.content) < 20000
-    assert ((cloth[..., 0] - cloth[..., 2]) > 40).mean() < .02      # kein Holz
-    assert (cloth.min(2) > 200).mean() > .15 and ((cloth[..., 2] - cloth[..., 0]) > 80).mean() > .3
+    cut = c.get(f"/api/photos/{pid}/pattern/layer").json()
+    rgb = lambda hex: [int(hex[n:n + 2], 16) for n in (1, 3, 5)]
+    assert cut["sleeve"] == "kurz" and 8 <= len(cut["bands"]) <= 11 and not any("m" in b for b in cut["bands"]) and abs(sum(b["h"] for b in cut["bands"]) - 1) < .02
+    white = [min(rgb(b["c"])) > 200 for b in cut["bands"]]
+    assert all(a != b for a, b in zip(white, white[1:]))        # Weiß und Blau im Wechsel
+    assert all(w or rgb(b["c"])[2] > rgb(b["c"])[0] + 60 for w, b in zip(white, cut["bands"]))      # kein Holz
+    # Einfarbig mit Aufdruck
+    draw.rectangle([120, 100, 280, 420], fill="#1f4fa8")
+    draw.ellipse([165, 190, 235, 260], fill="#f6cf2f")
+    out2 = io.BytesIO()
+    image.save(out2, "JPEG", quality=92)
+    plain = c.post("/api/photos", content=out2.getvalue(), headers={"content-type": "image/jpeg"}).json()["id"]
+    cut = c.get(f"/api/photos/{plain}/pattern/top").json()
+    assert "bands" not in cut and "side" not in cut and rgb(cut["main"])[2] > 150
+    yellow = rgb(cut["art"]["shapes"][0]["c"])
+    assert yellow[0] > 200 and yellow[2] < 120 and cut["art"]["shapes"][0]["d"].startswith("M")
     # Freigestellt: gerade gerückt, Ecken durchsichtig, Teil deckend
     r = c.get(f"/api/photos/{pid}/shop/top")
     cut = Image.open(io.BytesIO(r.content))
@@ -229,12 +240,13 @@ def test_skin_shows_the_cloth(tmp_path, monkeypatch):
     assert cut.mode == "RGBA" and alpha[-1, 0] == 0 and alpha[alpha.shape[0] // 2, alpha.shape[1] // 2] == 255
     turned = np.asarray(Image.fromarray(mask).rotate(-12))
     assert skin._tilt(mask.astype(np.uint8)) == 0 and abs(skin._tilt(turned.astype(np.uint8)) - 12) <= 2
-    assert c.get(f"/api/photos/{pid}/skin/shoes").status_code == 404
-    # Leeres Foto: durchsichtig statt Fehler
-    monkeypatch.setattr(skin, "fabric", lambda path, slot: None)
-    assert Image.open(io.BytesIO(c.get(f"/api/photos/{pid}/skin/cap").content)).size == (1, 1)
-    assert c.get(f"/api/photos/{'0' * 32}/skin/cap").status_code == 404
-    assert c.get(f"/api/photos/{pid}/skin/hut").status_code == 422
+    # Klappt es nicht, zeichnet der Avatar nach Name und Farbe
+    def broken(path, slot):
+        raise ValueError
+    monkeypatch.setattr(skin, "pattern", broken)
+    assert c.get(f"/api/photos/{pid}/pattern/cap").json() == {}
+    assert c.get(f"/api/photos/{'0' * 32}/pattern/cap").status_code == 404
+    assert c.get(f"/api/photos/{pid}/pattern/hut").status_code == 422
 
 
 def test_shop_photo(tmp_path, monkeypatch):

@@ -60,11 +60,11 @@ def test_vault_follows_the_wardrobe(tmp_path):
     c = TestClient(create_app(tmp_path / "data", None, out), base_url="http://localhost")
     pid = c.post("/api/photos", content=jpeg(), headers={"content-type": "image/jpeg"}).json()["id"]
     commit(c, op("set", "locations", "l1", {"name": "KA", "lat": 49.123, "lng": 8.456}), op("set", "locations", "l2", {"name": "Bei: Mama/Papa"}),
-           op("set", "items", "a", {"name": "Boxer | blau", "category": "Socken", "styles": ["Alltag", "Casual"], "locationId": "l1", "stock": {"l1": 3, "l2": 2}, "photoId": pid}),
+           op("set", "items", "a", {"name": "Boxer | blau", "category": "Unterhose", "styles": ["Alltag", "Casual"], "locationId": "l1", "stock": {"l1": 3, "l2": 2}, "photoId": pid}),
            op("set", "items", "b", {"name": "Boxer / blau", "locationId": "l1", "photoId": None}),
            op("set", "outfits", "o", {"date": "2026-10-08", "style": "Casual", "itemIds": ["a", "weg"], "photoId": "f" * 32}))
     note = (out / "Teile/Boxer blau.md").read_text()
-    assert 'style: ["Casual"]' in note       # alter Name wird übersetzt
+    assert 'style: ["Casual"]' in note and "Unterwäsche" in note and "Unterhose" not in note       # alter Name wird übersetzt
     assert "anzahl: 5" in note and f"![[Fotos/{pid}.webp|300]]" in note and 'zuletzt: "2026-10-08"' in note
     assert "[[Standorte/KA|KA]]: 3, [[Standorte/Bei Mama Papa|Bei Mama Papa]]: 2" in note
     assert (out / "Teile/Boxer blau 2.md").exists()     # gleicher Dateiname, anderes Teil

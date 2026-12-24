@@ -1,6 +1,7 @@
 "use strict";
 {
-const CATEGORIES = ["Oberteil", "Pullover", "Jacke", "Hose", "Kleid & Rock", "Schuhe", "Socken", "Unterhose", "Accessoire", "Sportkleidung"];
+const CATEGORIES = ["Oberteil", "Pullover", "Jacke", "Hose", "Kleid & Rock", "Schuhe", "Socken", "Unterwäsche", "Accessoire", "Sportkleidung"];
+const OLD_CATEGORIES = { Unterhose: "Unterwäsche" };      // früherer Name
 const COLORS = { Schwarz: "#1c1c1c", Weiß: "#ffffff", Grau: "#8d9094", Beige: "#dcc7a1", Braun: "#6f4526", Rot: "#cf2027", Orange: "#f07d1a",
   Gelb: "#f6cf2f", Grün: "#2f7d43", Blau: "#1f4fa8", Hellblau: "#8cc4ea", Lila: "#74489d", Rosa: "#f09db5",
   Bunt: "conic-gradient(#cf2027,#f6cf2f,#2f7d43,#1f4fa8,#cf2027)" };
@@ -15,14 +16,32 @@ const REST = "Sonstiges";      // Ordner für Teile ohne Kategorie
 const STYLES = Object.keys(STYLE_RULES);
 const OLD_STYLES = { Alltag: "Casual", Gemütlich: "Casual", Streetwear: "Casual", Schick: "Business" };
 const styleOf = s => OLD_STYLES[s] || (STYLES.includes(s) ? s : "");
-const HOCKEY = ["Trikot", "Hose", "Stutzen", "Schuhe", "Schützer", "Handschuhe", "Anderes"];
-// Eine Zeile pro Sportart im Reiter Sport. `need` gehört anfangs zum Set, `id` ist der Name in den Einstellungen.
+const HOCKEY = ["Trikot", "Hose", "Stutzen", "Schuhe", "Trainingsshirt", "Trainingshose", "Schützer", "Anderes"];
+// Gespeichert bleibt der kurze Name, angezeigt wird der genaue.
+const HOCKEY_NAMES = { Hose: "Spielhose", Schuhe: "Hallenschuhe" };
+const typeName = (sport, type) => sport === "Hockey" && HOCKEY_NAMES[type] || type;
+
+// Woraus ein Set besteht: [Name, passt dieses Teil?]. Sportteile ohne Zuordnung zählen über Kategorie und Style mit.
+const isGear = (i, sport, ...types) => i.gear?.sport === sport && types.includes(i.gear.type);
+const sporty = (i, slot) => !i.gear && i.category !== "Kleid & Rock" && (i.category === "Sportkleidung" || i.styles.includes("Sport")) && slotOf(i) === slot;
+const sportTop = i => isGear(i, "Hockey", "Trainingsshirt") || isGear(i, "Laufen", "Shirt") || sporty(i, "top");
+const sportPants = i => isGear(i, "Hockey", "Hose", "Trainingshose") || isGear(i, "Laufen", "Hose") || sporty(i, "bottom");
+const inColor = (type, color) => i => isGear(i, "Hockey", type) && i.color === color;
+
+// Eine Zeile pro Sportart im Reiter Sport.
 // Hockey-Teile stehen im Feld `hockey` (mit Nummer und Heim/Auswärts), alle anderen in `sport` ({name, type}).
 const SPORTS = {
-  Hockey: { id: "hockey", types: HOCKEY, need: ["Trikot", "Hose", "Stutzen"], category: "Sportkleidung", ask: "Was brauchst du für ein Spiel?", add: "Hockey-Teile fotografieren",
-    empty: "Leg deine Trikots, Hosen und Stutzen an. Dann siehst du hier vor jedem Spiel, wo sie liegen." },
-  Laufen: { id: "laufen", types: ["Laufschuhe", "Shirt", "Hose", "Jacke", "Socken", "Anderes"], need: ["Laufschuhe"], category: "Schuhe", ask: "Was brauchst du zum Laufen?", add: "Laufsachen fotografieren",
-    empty: "Leg deine Laufschuhe an. Dann siehst du hier, wo sie stehen." },
+  Hockey: { types: HOCKEY, category: "Sportkleidung", add: "Hockey-Teile fotografieren",
+    empty: "Leg deine Trikots, Hosen und Stutzen an. Dann siehst du hier vor jedem Spiel, wo sie liegen.",
+    sets: {
+      Spielset: [["Trikot schwarz", inColor("Trikot", "Schwarz")], ["Trikot weiß", inColor("Trikot", "Weiß")],
+        ["Stutzen schwarz", inColor("Stutzen", "Schwarz")], ["Stutzen weiß", inColor("Stutzen", "Weiß")],
+        ["Spielhose", i => isGear(i, "Hockey", "Hose")], ["Hallenschuhe", i => isGear(i, "Hockey", "Schuhe")]],
+      Trainingsset: [["Stutzen", i => isGear(i, "Hockey", "Stutzen")], ["Kurze Hose", i => sportPants(i) && !/lang|tight|leggin/i.test(i.name)], ["Sport-T-Shirt", sportTop]],
+    } },
+  Laufen: { types: ["Laufschuhe", "Shirt", "Hose", "Jacke", "Socken", "Anderes"], category: "Schuhe", add: "Laufsachen fotografieren",
+    empty: "Leg deine Laufsachen an. Dann siehst du hier, wo sie liegen.",
+    sets: { Laufset: [["Sportoberteil", sportTop], ["Sporthose", sportPants], ["Laufschuhe", i => isGear(i, "Laufen", "Laufschuhe")]] } },
 };
 const gearValue = (sport, type) => sport ? `${sport}: ${type}` : "";
 // Laufschuhe erkennt die App am Namen, solange nichts anderes eingetragen ist
@@ -102,7 +121,7 @@ function toItem([id, d]) {
   const at = stockOf(d);
   const sp = d.sport === undefined ? guessSport(text(d.name), d.category) : d.sport;
   const hk = d.hockey && HOCKEY.includes(d.hockey.type) ? d.hockey : null;
-  return { id, name: text(d.name) || "Ohne Namen", category: text(d.category), color: text(d.color),
+  return { id, name: text(d.name) || "Ohne Namen", category: OLD_CATEGORIES[d.category] || text(d.category), color: text(d.color),
     styles: Array.isArray(d.styles) ? [...new Set(d.styles.map(styleOf).filter(Boolean))] : [], at, count: total(at), photoId: text(d.photoId), shopId: text(d.shopId),
     createdAt: Number(d.createdAt) || 0, hockey: hk && { type: hk.type, number: text(hk.number), kit: text(hk.kit) },
     gear: hk ? { sport: "Hockey", type: hk.type } : SPORTS[sp?.name]?.types.includes(sp.type) ? { sport: sp.name, type: sp.type } : null };
@@ -120,11 +139,7 @@ function wear() {                       // Teil-ID -> {n, last}, ein Tag zählt 
   for (const o of outfits()) for (const id of o.itemIds) (days[id] ??= new Set()).add(o.date);
   return id => ({ n: days[id]?.size || 0, last: days[id] ? [...days[id]].sort().at(-1) : null });
 }
-const required = sport => {
-  const { id, types, need } = SPORTS[sport], r = data.settings[id]?.requiredTypes;
-  return Array.isArray(r) ? types.filter(t => r.includes(t)) : need;
-};
-const hockeyLabel = i => [i.hockey.type, i.hockey.number && "Nr. " + i.hockey.number, i.hockey.kit].filter(Boolean).join(", ");
+const hockeyLabel = i => [typeName("Hockey", i.hockey.type), i.hockey.number && "Nr. " + i.hockey.number, i.hockey.kit].filter(Boolean).join(", ");
 const gearLabel = i => i.hockey ? hockeyLabel(i) : i.gear.type;
 const matches = (i, q) => [i.name, i.category, i.color, ...i.styles, i.gear?.sport, i.gear && gearLabel(i), whereText(i)]
   .join(" ").toLocaleLowerCase("de").includes(q.trim().toLocaleLowerCase("de"));
@@ -283,25 +298,29 @@ function shopTools(kind, id, changed) {
     await commit([{ type: "patch", collection: kind, id, data: { shopId } }]);
     if (old && old !== shopId) await store.removePhoto(old).catch(() => {});
   };
+  const use = async (made, message) => {
+    try { await put(made); } catch (e) { await store.removePhoto(made).catch(() => {}); throw e; }
+    setMode("shop");
+    toast(message);
+    paint(); changed();
+  };
   const paint = () => {
     const doc = data[kind][id];
     if (!doc) return;
     const source = doc.photoId || (kind === "outfits" && (doc.itemIds || []).some(i => data.items[i]?.photoId));
-    const status = h("p", { cls: "soft small", role: "status" }, store.kind !== "server" ? "Das geht nur in der App auf deinem eigenen Rechner."
-      : !store.canShop() ? "Noch nicht eingerichtet." : !source ? "Dafür braucht es zuerst ein Foto."
+    const status = h("p", { cls: "soft small", role: "status" }, store.kind !== "server" ? "Automatisch erstellen geht nur in der App auf deinem eigenen Rechner. Ein fertiges Bild kannst du hier einsetzen."
+      : !store.canShop() ? "Das automatische Erstellen ist noch nicht eingerichtet. Ein fertiges Bild, zum Beispiel aus ChatGPT, kannst du schon einsetzen." : !source ? "Dafür braucht es zuerst ein Foto."
       : "Schickt das Foto an Google und kostet ein paar Cent. Dein Foto bleibt erhalten.");
     box.replaceChildren(h("h3", {}, "Shop-Bild"), status, h("div", { cls: "row" },
       h("button", { type: "button", disabled: !store.canShop() || !source, onclick: act(async () => {
         const before = status.textContent;
         status.textContent = "Das Shop-Bild entsteht. Das kann eine Minute dauern.";
-        try {
-          const made = await store.shop(kind, id);
-          try { await put(made); } catch (e) { await store.removePhoto(made).catch(() => {}); throw e; }
-        } catch (e) { status.textContent = before; throw e; }
-        setMode("shop");
-        toast("Shop-Bild erstellt");
-        paint(); changed();
+        try { await use(await store.shop(kind, id), "Shop-Bild erstellt"); }
+        catch (e) { status.textContent = before; throw e; }
       }) }, doc.shopId ? "Shop-Bild neu erstellen" : "Shop-Bild erstellen"),
+      h("button", { type: "button", onclick: () => choosePhotos(false, async ([file]) => {
+        try { await use(await store.addPhoto(await shrinkPhoto(file)), "Shop-Bild eingesetzt"); } catch (e) { report(e); }
+      }) }, "Eigenes Shop-Bild"),
       doc.shopId && h("button", { type: "button", cls: "quiet danger", onclick: act(async () => { await put(null); paint(); changed(); }) }, "Shop-Bild entfernen")));
   };
   paint();
@@ -356,7 +375,7 @@ function itemForm(start) {
     locationId: h("select", {}, options(locations().map(l => [l.id, l.name]), start.at ? Object.keys(start.at)[0] : start.locationId)),
     count: h("input", { type: "number", inputmode: "numeric", min: 1, max: 999, value: start.count || 1 }),
     type: mark("hockeyType", h("select", {}, h("option", { value: "" }, "Kein Sportteil"), Object.entries(SPORTS).map(([sport, { types }]) =>
-      h("optgroup", { label: sport }, options(types.map(t => [gearValue(sport, t), gearValue(sport, t)]), start.sport || gearValue(start.gear?.sport, start.gear?.type)))))),
+      h("optgroup", { label: sport }, options(types.map(t => [gearValue(sport, t), gearValue(sport, typeName(sport, t))]), start.sport || gearValue(start.gear?.sport, start.gear?.type)))))),
     number: mark("number", h("input", { value: start.hockey?.number || "", maxlength: 4, inputmode: "numeric" })),
     kit: h("select", {}, options(KITS, start.hockey?.kit, "Egal")),
   };
@@ -555,7 +574,7 @@ function detail(id) {
 
 // ---------- Ansichten: build() einmal pro Wechsel, die zurückgegebene Funktion bei jeder Datenänderung ----------
 
-const state = { q: "", loc: "", moveFrom: "", moveQ: "", moveTo: "", picked: new Set(), n: {}, setup: {} };
+const state = { q: "", loc: "", moveFrom: "", moveQ: "", moveTo: "", picked: new Set(), n: {} };
 const top = (...c) => h("div", { cls: "top" }, h("div", { cls: "wrap" }, c));
 const wrap = (...c) => h("div", { cls: "wrap" }, c);
 const section = (title, ...c) => h("section", { cls: "section" }, h("h2", {}, title), c);
@@ -601,8 +620,26 @@ function currentLook() {
   return Object.fromEntries(nearby().map(i => [slotOf(i), i]).filter(([s]) => s));
 }
 const wearLook = look => saveSoon("look", { slots: Object.fromEntries(Object.entries(look).map(([s, i]) => [s, i.id])) });
-const photoOf = (i, slot) => store.cutUrl?.(i.photoId, "skin", slot);
-const figure = (look, opts) => drawAvatar(setting("avatar"), look, COLORS, { photoOf, ...opts });
+// Der Schnitt eines Teils kommt vom Server und wird einmal pro Besuch geladen: Schlüssel -> Schnitt oder laufende Anfrage
+const cuts = new Map();
+function figure(look, opts, face) {
+  const waiting = [];
+  const cutOf = (i, slot) => {
+    if (!store.cut) return null;
+    const key = `${i.photoId}/${slot}`;
+    if (!cuts.has(key)) {
+      const job = store.cut(i.photoId, slot).catch(() => null).then(c => { cuts.set(key, c); });      // Ohne Schnitt gilt Name und Farbe
+      cuts.set(key, job);
+    }
+    const c = cuts.get(key);
+    if (!(c instanceof Promise)) return c;
+    waiting.push(c);
+    return null;
+  };
+  const svg = drawAvatar(face || setting("avatar"), look, COLORS, { ...opts, cutOf });
+  if (waiting.length) Promise.all(waiting).then(() => svg.replaceWith(figure(look, opts, face)));
+  return svg;
+}
 function paintMini() { $("mini").replaceChildren(figure(currentLook(), { bust: true, label: "Dein Avatar, zur Startseite" })); }
 // Ein Outfit ist nur eine Liste von Teilen. Das Bild dazu rechnet der Avatar bei jeder Anzeige neu aus.
 const lookOf = ids => Object.fromEntries(ids.map(item).filter(Boolean).map(i => [slotOf(i), i]).filter(([s]) => s));
@@ -661,7 +698,7 @@ function avatarSheet() {
   let face = { ...DEFAULT_FACE, ...setting("avatar") };
   sheet("Dein Avatar", (box, close) => {
     const stage = h("div", { cls: "stage small" });
-    const paint = () => stage.replaceChildren(drawAvatar(face, currentLook(), COLORS, { photoOf }));
+    const paint = () => stage.replaceChildren(figure(currentLook(), {}, face));
     paint();
     box.append(stage, ...Object.entries(FACE).map(([key, { label, values }]) => {
       const el = h("fieldset", { cls: "chips" }, h("legend", {}, label), Object.entries(values).map(([name, color]) =>
@@ -794,7 +831,9 @@ const VIEWS = {
       const all = items(), locs = locations();
       if (!data.locations[state.loc]) state.loc = "";
       loc.replaceChildren(...options(locs.map(l => [l.id, l.name]), state.loc, "Alle Standorte").filter(Boolean));
-      line.textContent = `${pieces(units(all))} an ${count(locs.length, "Standort", "Standorten")}`;
+      // Zählt nur Standorte, an denen gerade etwas liegt.
+      const used = locs.filter(l => all.some(i => i.at[l.id])).length;
+      line.textContent = pieces(units(all)) + (used ? ` an ${used === 1 ? "einem Standort" : `${used} Standorten`}` : "");
       if (!all.length) list.replaceChildren(h("div", { cls: "section" }, h("div", { cls: "empty" }, h("h2", {}, "Noch ist der Schrank leer"),
         h("p", {}, "Leg ein paar Teile flach hin und fotografier sie einzeln. Du kannst viele Fotos auf einmal auswählen."))));
       else {
@@ -874,29 +913,34 @@ const VIEWS = {
     const body = wrap();
     root.append(top(h("h1", {}, "Wo sind deine Sportsachen?")), body);
     const block = (sport, spec) => {
-      const gear = items().filter(i => i.gear?.sport === sport), locs = locations(), need = required(sport);
-      const at = (l, t) => gear.filter(i => i.gear.type === t).reduce((n, i) => n + (i.at[l.id] || 0), 0);
-      const full = need.length ? locs.filter(l => need.every(t => at(l, t))).map(l => l.name).join(" und ") : "";
-      const answer = !gear.length ? spec.empty : full ? `${need.length === 1 ? need[0] : "Set komplett"} in ${full}` : need.length === 1 ? `${need[0]}: noch nicht angelegt` : "Kein Set ist komplett";
+      const all = items(), gear = all.filter(i => i.gear?.sport === sport), locs = locations();
+      const at = (l, fits) => all.filter(fits).reduce((n, i) => n + (i.at[l.id] || 0), 0);
+      const sets = Object.entries(spec.sets), lacks = (l, parts) => parts.filter(([, fits]) => !at(l, fits)).map(([name]) => name);
+      // Komplett in …, sonst was am besten bestückten Standort noch fehlt
+      const answer = ([name, parts]) => {
+        const full = locs.filter(l => !lacks(l, parts).length);
+        if (full.length) return `${name} komplett in ${full.map(l => l.name).join(" und ")}`;
+        const best = locs.map(l => ({ l, lack: lacks(l, parts) })).sort((a, b) => a.lack.length - b.lack.length)[0];
+        if (!best || best.lack.length === parts.length) return `${name}: noch nichts angelegt`;
+        return `${name}: In ${best.l.name} ${best.lack.length === 1 ? "fehlt" : "fehlen"} ${best.lack.join(", ").replace(/, ([^,]*)$/, " und $1")}`;
+      };
       const preset = { category: spec.category, styles: ["Sport"], sport: gearValue(sport, spec.types[0]) };
-      const setup = h("details", { ontoggle: () => { state.setup[sport] = setup.open; } }, h("summary", {}, "Was gehört dazu?"),
-        chips(spec.ask, spec.types.filter(t => t !== "Anderes"), need, list =>
-          commit([{ type: "set", collection: "settings", id: spec.id, data: { requiredTypes: list } }]).catch(report)).el);
-      setup.open = Boolean(state.setup[sport]);
       return h("section", { cls: "section sport", "aria-label": sport },
-        h("div", {}, h("h2", {}, sport), h("p", { cls: gear.length ? "answer" : "soft" }, answer)),
+        h("div", {}, h("h2", {}, sport), gear.length ? sets.map(s => h("p", { cls: "answer" }, answer(s))) : h("p", { cls: "soft" }, spec.empty)),
         gear.length > 0 && h("div", { cls: "cols" }, locs.map(l => {
           const here = gear.filter(i => i.at[l.id]);
           return h("section", { cls: "place" }, h("div", { cls: "head" }, h("h3", {}, l.name), h("span", { cls: "soft" }, pieces(here.reduce((n, i) => n + i.at[l.id], 0)))),
-            h("div", { cls: "kit" }, need.map(t => {
-              const n = at(l, t), else_ = [...new Set(gear.filter(i => i.gear.type === t).flatMap(i => Object.keys(i.at)).filter(k => k !== l.id).map(locName))];
-              return h("div", { cls: n ? "" : "missing" }, h("b", {}, t), h("span", {}, n ? `${n}× hier` : else_.length ? "in " + else_.join(", ") : "fehlt"));
-            })),
+            sets.filter(([, parts]) => lacks(l, parts).length < parts.length).map(([name, parts]) => h("div", { cls: "set", role: "group", "aria-label": name },
+              h("h4", {}, name, h("span", { cls: "soft" }, lacks(l, parts).length ? ` ${parts.length - lacks(l, parts).length} von ${parts.length}` : " komplett")),
+              h("div", { cls: "kit" }, parts.map(([part, fits]) => {
+                const n = at(l, fits), other = [...new Set(all.filter(fits).flatMap(i => Object.keys(i.at)).filter(k => k !== l.id).map(locName))];
+                return h("div", { cls: n ? "" : "missing" }, h("b", {}, part), h("span", {}, n ? `${n}× hier` : other.length ? "in " + other.join(", ") : "fehlt"));
+              })))),
             here.length > 0 && h("div", { cls: "pick" }, here.map(i => h("button", { onclick: () => detail(i.id) }, picture(i), h("span", { cls: "name" }, i.name), h("span", { cls: "where" }, gearLabel(i))))),
             here.length > 0 && h("div", { cls: "row" }, locs.filter(o => o !== l).map(o => h("button", { cls: "main", onclick: act(() => move(here.map(i => i.id), o.id, { from: l.id })) }, `Alles nach ${o.name}`))));
         })),
         h("div", { cls: "row" }, h("button", { cls: gear.length ? "" : "main", onclick: () => choosePhotos(true, f => addItems(f, preset)) }, spec.add),
-          h("button", { cls: "quiet", onclick: () => addItems([], preset) }, "Ohne Foto")), setup);
+          h("button", { cls: "quiet", onclick: () => addItems([], preset) }, "Ohne Foto")));
     };
     return () => body.replaceChildren(...Object.entries(SPORTS).map(([sport, spec]) => block(sport, spec)));
   },
@@ -915,7 +959,7 @@ const VIEWS = {
       const styled = styles.reduce((sum, [, n]) => sum + n, 0);
       const most = mine.map(i => [i, w(i.id)]).filter(([, x]) => x.n).sort((a, b) => b[1].n - a[1].n).slice(0, 5);
       const cutoff = today(new Date(Date.now() - 30 * DAY));
-      const idle = mine.filter(i => i.category !== "Unterhose").map(i => [i, w(i.id).last, today(new Date(i.createdAt))]).filter(([, last, made]) => (last || made) < cutoff)
+      const idle = mine.filter(i => i.category !== "Unterwäsche").map(i => [i, w(i.id).last, today(new Date(i.createdAt))]).filter(([, last, made]) => (last || made) < cutoff)
         .sort((a, b) => (a[1] || "").localeCompare(b[1] || "")).slice(0, 5);
       const bars = (rows, max) => h("div", { cls: "bars" }, rows.map(([label, n]) => h("div", {}, h("span", {}, label), h("b", {}, `${n}×`), h("i", { style: `width:${n / max * 100}%` }))));
       body.replaceChildren(

@@ -9,6 +9,7 @@
 //   canAnalyze() -> bool, analyze(kind, blob, wardrobe) -> Objekt laut prompts.json
 //   canDetect() -> bool, detect(blob) -> [{name, category, color, styles, hockeyType, confidence, box}], nur eigener Server
 //   match(blob) -> {token, parts}, learn(token, outfit, pairs): Teile wiedererkennen, nur eigener Server
+//   cut(id, slot) -> Schnitt eines Teils aus dem Foto für den Avatar, null ohne YOLO
 //   canShop() -> bool, shop(kind, id) -> Foto-ID: Shop-Bild für kind "items"|"outfits" erstellen, nur eigener Server
 //   saveFile(name, blob)
 //   needsLogin, login(password)
@@ -20,7 +21,7 @@ class StoreError extends Error {
   constructor(message, code) { super(message); this.code = code; }
 }
 
-const CUT = 1;
+const CUT = 2;
 const emptyData = () => Object.fromEntries(COLLECTIONS.map(c => [c, {}]));
 
 async function openStore() {
@@ -75,9 +76,9 @@ async function serverStore() {
       return r.id;
     },
     photoUrl: (id, asJpeg) => "/api/photos/" + encodeURIComponent(id) + (asJpeg ? "?format=jpeg" : ""),
-    // Aus dem Foto berechnet, null ohne YOLO: "shop" freigestellt, "skin" als Stoff für den Avatar.
-    // Der Browser behält das Ergebnis. CUT hochzählen, wenn sich die Berechnung in server/skin.py ändert.
-    cutUrl: (id, look, slot) => session.skin ? `/api/photos/${encodeURIComponent(id)}/${look}/${slot}?v=${CUT}` : null,
+    // Schnitt eines Teils für den Avatar, siehe pattern() in server/skin.py. Der Browser behält das Ergebnis.
+    // CUT hochzählen, wenn sich die Berechnung ändert. Ohne YOLO gibt es keinen.
+    cut: session.skin ? (id, slot) => call(`photos/${encodeURIComponent(id)}/pattern/${slot}?v=${CUT}`) : null,
     storage: tidy => tidy ? call("storage/compact", { method: "POST" }) : call("storage"),
     removePhoto: id => call("photos/" + encodeURIComponent(id), { method: "DELETE" }),
     canAnalyze: async () => session.analyze,

@@ -200,14 +200,27 @@ def create_app(data_dir: Path, password: str | None = None, vault_dir: Path | No
             raise HTTPException(502, str(e))
         return {"id": store.add_photo(image)}
 
-    # `shop`: freigestellt auf durchsichtigem Grund. `skin`: Stoff für den Avatar.
-    @app.get("/api/photos/{photo_id}/{look}/{slot}")
-    def get_cut(photo_id: str, look: Literal["shop", "skin"], slot: Literal["top", "layer", "bottom", "cap", "shoes", "dress", "free"]):
+    # Schnitt für den Avatar: Farben, Ärmel, Muster und Aufdruck als Zahlen und Pfade
+    @app.get("/api/photos/{photo_id}/pattern/{slot}")
+    def get_pattern(photo_id: str, slot: Literal["top", "layer", "bottom", "cap"]):
         path = store.photo_path(photo_id)
-        if path is None or not path.exists() or not skin.enabled() or (look == "skin" and not skin.SLOTS[slot][1]):
+        if path is None or not path.exists() or not skin.enabled():
             raise HTTPException(404, "Foto nicht gefunden.")
         try:
-            data = skin.shop(path, slot) if look == "shop" else skin.fabric(path, slot)
+            data = skin.pattern(path, slot)
+        except Exception as e:      # Zierde: Ohne Schnitt zeichnet der Avatar nach Name und Farbe
+            print(f"  Schnitt aus Foto {photo_id} ließ sich nicht lesen: {e}", flush=True)
+            data = {}
+        return JSONResponse(data, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+    # Das Teil freigestellt auf durchsichtigem Grund
+    @app.get("/api/photos/{photo_id}/shop/{slot}")
+    def get_cut(photo_id: str, slot: Literal["top", "layer", "bottom", "cap", "shoes", "dress", "free"]):
+        path = store.photo_path(photo_id)
+        if path is None or not path.exists() or not skin.enabled():
+            raise HTTPException(404, "Foto nicht gefunden.")
+        try:
+            data = skin.shop(path, slot)
         except Exception as e:      # Zierde: Ohne Ausschnitt zeigt die App das Foto oder die eingetragene Farbe
             print(f"  Foto {photo_id} ließ sich nicht freistellen: {e}", flush=True)
             data = None
