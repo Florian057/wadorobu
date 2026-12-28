@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Startet Wadorobu.
+"""Startet Wado.
 
     python3 start.py          nur auf diesem Rechner
     python3 start.py --lan    auch fürs Handy im selben WLAN, mit Passwort
@@ -26,7 +26,7 @@ def ensure_dependencies() -> None:
     except ImportError:
         pass
     if Path(sys.prefix).resolve() == (ROOT / ".venv").resolve() or not VENV_PYTHON.exists():
-        print("Richte Wadorobu ein, das dauert nur beim ersten Mal …")
+        print("Richte Wado ein, das dauert nur beim ersten Mal …")
         if not VENV_PYTHON.exists():
             subprocess.check_call([sys.executable, "-m", "venv", str(ROOT / ".venv")])
         subprocess.check_call(
@@ -55,15 +55,20 @@ def load_env() -> None:
 
 
 def vault_dir(data_dir: Path) -> Path | None:
-    wanted = os.environ.get("WADOROBU_VAULT", "")
+    wanted = os.environ.get("WADO_VAULT", "")
     if wanted.lower() == "aus":
         return None
-    return Path(wanted).expanduser().resolve() if wanted else data_dir.resolve() / "wadorobu-vault"
+    if wanted:
+        return Path(wanted).expanduser().resolve()
+    vault, old = data_dir.resolve() / "wado-vault", data_dir.resolve() / "wadorobu-vault"      # früherer Name der App
+    if old.exists() and not vault.exists():
+        old.rename(vault)
+    return vault
 
 
 def lan_password(data_dir: Path) -> str:
-    if os.environ.get("WADOROBU_PASSWORD"):
-        return os.environ["WADOROBU_PASSWORD"]
+    if os.environ.get("WADO_PASSWORD"):
+        return os.environ["WADO_PASSWORD"]
     path = data_dir / "password.txt"
     if not path.exists():
         data_dir.mkdir(parents=True, exist_ok=True)
@@ -82,7 +87,7 @@ def lan_address() -> str:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Wadorobu, dein digitaler Kleiderschrank")
+    parser = argparse.ArgumentParser(description="Wado, dein digitaler Kleiderschrank")
     parser.add_argument("--lan", action="store_true", help="im WLAN erreichbar, mit Passwort")
     parser.add_argument("--port", type=int, default=8420)
     parser.add_argument("--data", type=Path, default=ROOT / "data", help="Ordner für Daten und Fotos")

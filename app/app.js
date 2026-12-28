@@ -9,12 +9,12 @@ const COLORS = { Schwarz: "#1c1c1c", Weiß: "#ffffff", Grau: "#8d9094", Beige: "
 const STYLE_RULES = {
   Sport: "Funktionsstoff, Trikot, Trainingskleidung",
   Business: "Hemd, Blazer, Stoffhose, Lederschuhe",
-  Performative: "bewusst inszeniert: weite Hose, Vintage-Shirt, Loafer, Stofftasche, Statement-Teil",
+  "Smart Casual": "zwischen Business und Casual: Polo, Feinstrick, Chino, Overshirt, Loafer, schlichte Ledersneaker",
   Casual: "alles andere: Jeans, T-Shirt, Hoodie, Sneaker",
 };
 const REST = "Sonstiges";      // Ordner für Teile ohne Kategorie
 const STYLES = Object.keys(STYLE_RULES);
-const OLD_STYLES = { Alltag: "Casual", Gemütlich: "Casual", Streetwear: "Casual", Schick: "Business" };
+const OLD_STYLES = { Alltag: "Casual", Gemütlich: "Casual", Streetwear: "Casual", Schick: "Business", Performative: "Smart Casual" };
 const styleOf = s => OLD_STYLES[s] || (STYLES.includes(s) ? s : "");
 const HOCKEY = ["Trikot", "Hose", "Stutzen", "Schuhe", "Trainingsshirt", "Trainingshose", "Schützer", "Anderes"];
 // Gespeichert bleibt der kurze Name, angezeigt wird der genaue.
@@ -93,8 +93,8 @@ function notice(message) { $("notice").textContent = message || ""; $("notice").
 
 // Gemerkte Kleinigkeiten nur für dieses Gerät
 const remember = {
-  get(k) { try { return localStorage.getItem("wadorobu." + k); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem("wadorobu." + k, v); } catch { /* Gerät erlaubt keinen Speicher */ } },
+  get(k) { try { return localStorage.getItem("wado." + k) ?? localStorage.getItem("wadorobu." + k); } catch { return null; } },      // früherer Name
+  set(k, v) { try { localStorage.setItem("wado." + k, v); } catch { /* Gerät erlaubt keinen Speicher */ } },
 };
 
 // ---------- Daten lesen (fremde oder alte Datensätze dürfen nichts kaputtmachen) ----------
@@ -308,13 +308,13 @@ function shopTools(kind, id, changed) {
     const doc = data[kind][id];
     if (!doc) return;
     const source = doc.photoId || (kind === "outfits" && (doc.itemIds || []).some(i => data.items[i]?.photoId));
-    const status = h("p", { cls: "soft small", role: "status" }, store.kind !== "server" ? "Automatisch erstellen geht nur in der App auf deinem eigenen Rechner. Ein fertiges Bild kannst du hier einsetzen."
-      : !store.canShop() ? "Das automatische Erstellen ist noch nicht eingerichtet. Ein fertiges Bild, zum Beispiel aus ChatGPT, kannst du schon einsetzen." : !source ? "Dafür braucht es zuerst ein Foto."
-      : "Schickt das Foto an Google und kostet ein paar Cent. Dein Foto bleibt erhalten.");
+    const status = h("p", { cls: "soft small", role: "status" }, store.kind !== "server" ? "Automatisch zeichnen geht nur in der App auf deinem eigenen Rechner. Ein fertiges Bild kannst du hier einsetzen."
+      : !store.canShop() ? "Zum Zeichnen braucht der Rechner das Programm Claude Code. Es ist dort noch nicht eingerichtet. Ein fertiges Bild kannst du schon einsetzen." : !source ? "Dafür braucht es zuerst ein Foto."
+      : "Claude zeichnet das Teil nach. Dafür geht das Foto an Claude und zählt zum Limit deines Abos. Dein Foto bleibt erhalten.");
     box.replaceChildren(h("h3", {}, "Shop-Bild"), status, h("div", { cls: "row" },
       h("button", { type: "button", disabled: !store.canShop() || !source, onclick: act(async () => {
         const before = status.textContent;
-        status.textContent = "Das Shop-Bild entsteht. Das kann eine Minute dauern.";
+        status.textContent = "Claude zeichnet. Das kann ein paar Minuten dauern, lass das Fenster so lange offen.";
         try { await use(await store.shop(kind, id), "Shop-Bild erstellt"); }
         catch (e) { status.textContent = before; throw e; }
       }) }, doc.shopId ? "Shop-Bild neu erstellen" : "Shop-Bild erstellen"),
@@ -491,7 +491,7 @@ function addItems(files, preset = {}) {
           if (job.part) {
             form.suggest(job.part);
             const many = parts.length > 1;
-            status.textContent = many ? `${parts.length} Teile erkannt. Jetzt: ${job.part.name}. Gespeichert wird nur der rote Ausschnitt.`
+            status.textContent = many ? `${parts.length} Teile erkannt. Jetzt: ${job.part.name}. Gespeichert wird nur der markierte Ausschnitt.`
               : `Erkannt: ${job.part.name}, zu ${sure(job.part)} sicher. Bitte kurz prüfen.`;
             label();
             const marked = await markParts(await job.full, parts, job.part);
@@ -613,7 +613,7 @@ function currentLook() {
   const saved = slots && typeof slots === "object"
     ? Object.fromEntries(Object.keys(SLOTS).map(s => [s, item(slots[s])]).filter(([s, i]) => i && slotOf(i) === s)) : null;
   if (saved && (here() === "all" || Object.values(saved).every(i => i.at[here()]))) return saved;
-  for (const s of [saved && lookStyle(saved), "Casual", "Business", "Performative", "Sport"].filter(Boolean)) {
+  for (const s of [saved && lookStyle(saved), "Casual", "Smart Casual", "Business", "Sport"].filter(Boolean)) {
     const [first] = suggestions(s);
     if (first) return first;
   }
@@ -761,7 +761,7 @@ const VIEWS = {
         hero.replaceChildren(h("h1", {}, "Drip"), figure(look), h("div", { cls: "caption" },
           h("p", {}, Object.values(look).map(i => i.name).join(", ") || "Noch trägt dein Avatar nur Grau. Leg im Schrank Teile mit Kategorie und Farbe an."),
           h("div", { cls: "row" }, h("button", { cls: "main", "data-f": "own", onclick: act(() => wearToday(currentLook())) }, "Das trage ich heute"),
-            h("button", { cls: "line", onclick: () => $("stylen").scrollIntoView({ behavior: "smooth" }) }, "Umstylen"))));
+            h("button", { onclick: () => $("stylen").scrollIntoView({ behavior: "smooth" }) }, "Umstylen"))));
         // Vorschläge pro Style. Noch mal tippen zeigt den nächsten.
         hints.replaceChildren(h("legend", {}, "Vorschlag für"), ...["Casual", ...STYLES.filter(s => s !== "Casual")].map(style => {
           const list = sets.find(([s]) => s === style)[1], now = list.findIndex(l => lookKey(l) === lookKey(look));
@@ -911,38 +911,45 @@ const VIEWS = {
 
   sport(root) {
     const body = wrap();
-    root.append(top(h("h1", {}, "Wo sind deine Sportsachen?")), body);
+    root.append(top(h("h1", {}, "Sport")), body);
+    const list = words => words.join(", ").replace(/, ([^,]*)$/, " und $1");
+    const small = i => h("button", { title: i.name, onclick: () => detail(i.id) }, picture(i), h("span", { cls: "name" }, i.name));
     const block = (sport, spec) => {
-      const all = items(), gear = all.filter(i => i.gear?.sport === sport), locs = locations();
-      const at = (l, fits) => all.filter(fits).reduce((n, i) => n + (i.at[l.id] || 0), 0);
-      const sets = Object.entries(spec.sets), lacks = (l, parts) => parts.filter(([, fits]) => !at(l, fits)).map(([name]) => name);
-      // Komplett in …, sonst was am besten bestückten Standort noch fehlt
-      const answer = ([name, parts]) => {
-        const full = locs.filter(l => !lacks(l, parts).length);
-        if (full.length) return `${name} komplett in ${full.map(l => l.name).join(" und ")}`;
-        const best = locs.map(l => ({ l, lack: lacks(l, parts) })).sort((a, b) => a.lack.length - b.lack.length)[0];
-        if (!best || best.lack.length === parts.length) return `${name}: noch nichts angelegt`;
-        return `${name}: In ${best.l.name} ${best.lack.length === 1 ? "fehlt" : "fehlen"} ${best.lack.join(", ").replace(/, ([^,]*)$/, " und $1")}`;
+      const all = items(), gear = all.filter(i => i.gear?.sport === sport), locs = locations(), sets = Object.entries(spec.sets);
+      // Ein Standort in einer Kachel: was fehlt als Satz, was da ist als kleine Bilder
+      const spot = (name, parts, l) => {
+        const here = all.filter(i => i.at[l.id] && parts.some(([, fits]) => fits(i)));
+        const lack = parts.filter(([, fits]) => !here.some(fits)).map(([part, fits]) => {
+          const other = [...new Set(all.filter(fits).flatMap(i => Object.keys(i.at)).map(locName))];
+          return part + (other.length ? ` (in ${other.join(", ")})` : "");
+        });
+        return { have: here.length, lack: lack.length, el: h("div", { cls: "spot-set", role: "group", "aria-label": `${name} in ${l.name}` },
+          h("div", { cls: "line-up" }, h("b", {}, l.name), h("span", { cls: "badge" + (lack.length ? "" : " full") }, lack.length ? `${parts.length - lack.length} von ${parts.length}` : "komplett")),
+          lack.length > 0 && h("p", { cls: "lack" }, `${lack.length === 1 ? "Es fehlt" : "Es fehlen"} ${list(lack)}`),
+          h("div", { cls: "minis" }, here.map(small)),
+          locs.length > 1 && h("div", { cls: "send" }, h("span", { cls: "label" }, "Set nach"), locs.filter(o => o.id !== l.id).map(o =>
+            h("button", { "aria-label": `${name} nach ${o.name}`, onclick: act(() => move(here.map(i => i.id), o.id, { from: l.id })) }, o.name)))) };
       };
+      const card = (name, ...c) => h("article", { cls: "set", "aria-label": name }, h("h3", {}, name), c);
+      // Der Ort, an dem am wenigsten fehlt, steht oben
+      const cards = sets.map(([name, parts]) => {
+        const spots = locs.map(l => spot(name, parts, l)).filter(s => s.have).sort((a, b) => a.lack - b.lack);
+        return card(name, spots.length ? spots.map(s => s.el) : h("p", { cls: "soft small" }, "Noch nichts angelegt: " + list(parts.map(([part]) => part))));
+      });
+      const rest = gear.filter(i => !sets.some(([, parts]) => parts.some(([, fits]) => fits(i))));
       const preset = { category: spec.category, styles: ["Sport"], sport: gearValue(sport, spec.types[0]) };
       return h("section", { cls: "section sport", "aria-label": sport },
-        h("div", {}, h("h2", {}, sport), gear.length ? sets.map(s => h("p", { cls: "answer" }, answer(s))) : h("p", { cls: "soft" }, spec.empty)),
-        gear.length > 0 && h("div", { cls: "cols" }, locs.map(l => {
-          const here = gear.filter(i => i.at[l.id]);
-          return h("section", { cls: "place" }, h("div", { cls: "head" }, h("h3", {}, l.name), h("span", { cls: "soft" }, pieces(here.reduce((n, i) => n + i.at[l.id], 0)))),
-            sets.filter(([, parts]) => lacks(l, parts).length < parts.length).map(([name, parts]) => h("div", { cls: "set", role: "group", "aria-label": name },
-              h("h4", {}, name, h("span", { cls: "soft" }, lacks(l, parts).length ? ` ${parts.length - lacks(l, parts).length} von ${parts.length}` : " komplett")),
-              h("div", { cls: "kit" }, parts.map(([part, fits]) => {
-                const n = at(l, fits), other = [...new Set(all.filter(fits).flatMap(i => Object.keys(i.at)).filter(k => k !== l.id).map(locName))];
-                return h("div", { cls: n ? "" : "missing" }, h("b", {}, part), h("span", {}, n ? `${n}× hier` : other.length ? "in " + other.join(", ") : "fehlt"));
-              })))),
-            here.length > 0 && h("div", { cls: "pick" }, here.map(i => h("button", { onclick: () => detail(i.id) }, picture(i), h("span", { cls: "name" }, i.name), h("span", { cls: "where" }, gearLabel(i))))),
-            here.length > 0 && h("div", { cls: "row" }, locs.filter(o => o !== l).map(o => h("button", { cls: "main", onclick: act(() => move(here.map(i => i.id), o.id, { from: l.id })) }, `Alles nach ${o.name}`))));
-        })),
-        h("div", { cls: "row" }, h("button", { cls: gear.length ? "" : "main", onclick: () => choosePhotos(true, f => addItems(f, preset)) }, spec.add),
-          h("button", { cls: "quiet", onclick: () => addItems([], preset) }, "Ohne Foto")));
+        h("div", { cls: "head" }, h("h2", {}, sport), h("div", { cls: "row" },
+          h("button", { cls: "slim", "aria-label": spec.add, onclick: () => choosePhotos(true, f => addItems(f, preset)) }, "+ Foto"),
+          h("button", { cls: "slim", onclick: () => addItems([], preset) }, "Ohne Foto"))),
+        gear.length ? h("div", { cls: "sets" }, cards, rest.length > 0 && card("Weitere Teile", h("div", { cls: "minis" }, rest.map(small)))) : h("p", { cls: "soft" }, spec.empty));
     };
-    return () => body.replaceChildren(...Object.entries(SPORTS).map(([sport, spec]) => block(sport, spec)));
+    return () => {
+      // Seitlich gewischte Kacheln bleiben beim Neuzeichnen stehen
+      const at = [...body.querySelectorAll(".sets")].map(s => s.scrollLeft);
+      body.replaceChildren(...Object.entries(SPORTS).map(([sport, spec]) => block(sport, spec)));
+      body.querySelectorAll(".sets").forEach((s, n) => { s.scrollLeft = at[n] || 0; });
+    };
   },
 
   outfits(root) {
@@ -1137,7 +1144,7 @@ function settings() {
     const local = h("input", { type: "checkbox", checked: remember.get("detect") !== "off", disabled: !store.canDetect(), onchange: e => remember.set("detect", e.target.checked ? "on" : "off") });
     const hint = h("p", { cls: "soft small" });
     let file = null;
-    const save = h("button", { cls: "main", hidden: true, onclick: act(async () => { await store.saveFile(`wadorobu-${today()}.json`, file); }) }, "Datei speichern");
+    const save = h("button", { cls: "main", hidden: true, onclick: act(async () => { await store.saveFile(`wado-${today()}.json`, file); }) }, "Datei speichern");
     box.append(
       h("section", {}, h("h3", {}, "Kleidungserkennung"),
         store.kind === "server" && h("label", { cls: "check" }, local, "Teile im Foto mit YOLO erkennen, auf deinem eigenen Rechner"),

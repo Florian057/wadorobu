@@ -16,14 +16,15 @@ from pathlib import Path
 
 from .db import PHOTO_RE, Store
 
-MARK = "%% Ab hier gehört die Notiz dir. Alles darüber schreibt Wadorobu neu. %%"
-OWN = re.compile(r"\A---\n(?:(?!---\n).*\n)*?wadorobu: \"?([^\"\n]+)\"?\n")
+MARK = "%% Ab hier gehört die Notiz dir. Alles darüber schreibt Wado neu. %%"
+OLD_MARK = MARK.replace("Wado", "Wadorobu")      # früherer Name der App
+OWN = re.compile(r"\A---\n(?:(?!---\n).*\n)*?wado(?:robu)?: \"?([^\"\n]+)\"?\n")
 # Frühere Style-Namen, wie in app/app.js
 OLD_CATEGORIES = {"Unterhose": "Unterwäsche"}
-OLD_STYLES = {"Alltag": "Casual", "Gemütlich": "Casual", "Streetwear": "Casual", "Schick": "Business"}
+OLD_STYLES = {"Alltag": "Casual", "Gemütlich": "Casual", "Streetwear": "Casual", "Schick": "Business", "Performative": "Smart Casual"}
 GUIDE = """# Kleiderschrank
 
-Dieser Ordner ist der Kleiderschrank des Nutzers, geschrieben von der App Wadorobu.
+Dieser Ordner ist der Kleiderschrank des Nutzers, geschrieben von der App Wado.
 
 - `Kleiderschrank.md`: alle Teile in einer Tabelle, mit Standort, Anzahl und wie oft getragen. Hier anfangen.
 - `Teile/`: eine Notiz pro Kleidungsstück mit Foto. `anzahl` zählt gleiche Stücke, zum Beispiel fünf gleiche Unterhosen.
@@ -34,7 +35,7 @@ Dieser Ordner ist der Kleiderschrank des Nutzers, geschrieben von der App Wadoro
 Regeln:
 
 - Für Outfits nur Teile vorschlagen, die am gefragten Standort liegen. Ist der Standort unklar, nachfragen.
-- Styles sind Sport, Business, Performative und Casual.
+- Styles sind Sport, Business, Smart Casual (zwischen Business und Casual) und Casual.
 - Die App liest Änderungen hier nicht zurück. Umzüge, neue Teile und Korrekturen macht der Nutzer in der App.
 - Eigene Notizen nur unter die Trennlinie einer Notiz schreiben oder in eine neue Datei. Alles darüber wird überschrieben.
 """
@@ -67,7 +68,7 @@ def _link(path: Path, table: bool = False) -> str:
 
 
 def _front(owner: str, **fields) -> str:
-    lines = [f"wadorobu: {json.dumps(owner)}"]
+    lines = [f"wado: {json.dumps(owner)}"]
     lines += [f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in fields.items() if v not in ("", None, [])]
     return "---\n" + "\n".join(lines) + "\n---\n"
 
@@ -210,8 +211,9 @@ class Vault:
     def _tail(text: str) -> str:
         if not text:
             return ""
-        if MARK in text:
-            return text.split(MARK, 1)[1].removeprefix("\n")
+        for mark in (MARK, OLD_MARK):
+            if mark in text:
+                return text.split(mark, 1)[1].removeprefix("\n")
         # Trennlinie gelöscht: Was von wem ist, lässt sich nicht mehr sagen. Lieber alles behalten.
         return text.split("\n---\n", 1)[-1]
 
@@ -227,7 +229,7 @@ class Vault:
         n, stamp = 1, datetime.now().strftime("%Y-%m-%d")
         while (target := self.path / "Archiv" / f"{path.stem} {stamp}{f' {n}' if n > 1 else ''}.md").exists():
             n += 1
-        self._save(target, re.sub(r"(?m)^wadorobu: .*\n", "", text, count=1))
+        self._save(target, re.sub(r"(?m)^wado(?:robu)?: .*\n", "", text, count=1))
 
     def _photos(self, store: Store, wanted: set[str]) -> None:
         folder = self.path / "Fotos"

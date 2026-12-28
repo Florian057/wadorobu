@@ -1,4 +1,4 @@
-# Wadorobu
+# Wado
 
 Digitaler Kleiderschrank: Welches Teil liegt an welchem Standort, ist das Hockey-Set komplett, wo stehen die Laufschuhe, was trägst du wie oft?
 
@@ -31,14 +31,14 @@ Das installiert einmalig [Ultralytics](https://github.com/ultralytics/ultralytic
 - **Farbe:** misst die App selbst innerhalb des erkannten Umrisses.
 - **Mehrere Teile in einem Foto:** Jedes wird ein eigener Eintrag mit eigenem Ausschnitt.
 - **Grenzen:** Socken, Stutzen, Trikotnummern, Muster und Marken kennt das Modell nicht. Ein Trikot erscheint als T-Shirt.
-- **Eigenes Modell:** Pfad als `WADOROBU_YOLO` in `.env`. Welche Klassennamen die App versteht, steht in `CLASSES` in `server/detect.py`, auch `trikot`, `stutzen` und `hockeyhose`.
+- **Eigenes Modell:** Pfad als `WADO_YOLO` in `.env`. Welche Klassennamen die App versteht, steht in `CLASSES` in `server/detect.py`, auch `trikot`, `stutzen` und `hockeyhose`.
 - **Lizenz:** Ultralytics steht unter AGPL-3.0. Privat ist das egal. Wer die App für andere anbietet, muss den Quellcode offenlegen oder eine Lizenz kaufen.
 
 ### Claude
 
 Mit eigenem Claude-Zugang macht die App Vorschläge. Dafür geht jedes neue Foto an die Claude-API und kostet dort Geld.
 
-`.env.example` nach `.env` kopieren und `ANTHROPIC_API_KEY` eintragen. Oder ohne Key: `ant auth login` und `WADOROBU_CLAUDE=1` in `.env` ([ant CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)).
+`.env.example` nach `.env` kopieren und `ANTHROPIC_API_KEY` eintragen. Oder ohne Key: `ant auth login` und `WADO_CLAUDE=1` in `.env` ([ant CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)).
 
 Sind beide an, findet YOLO die Teile und Claude ergänzt Style, Name und Hockey-Angaben. Beim Vergleich mit dem Schrank sucht dann Claude.
 
@@ -86,7 +86,7 @@ Sporthosen und Sportoberteile zählen für Training und Laufen, Trikots nur für
 
 ## Daten
 
-Alles liegt in `data/`: `wadorobu.db` (SQLite), `photos/` und `wadorobu-vault/`. Der Ordner ist nicht im Git. Für ein Backup reicht es, ihn zu kopieren oder in den Einstellungen einen Export zu erstellen.
+Alles liegt in `data/`: `wado.db` (SQLite), `photos/` und `wado-vault/`. Der Ordner ist nicht im Git. Für ein Backup reicht es, ihn zu kopieren oder in den Einstellungen einen Export zu erstellen.
 
 ### Speicherplatz
 
@@ -101,9 +101,9 @@ Fast der ganze Platz geht für Fotos drauf, die Datenbank selbst ist winzig. Des
 
 ### Obsidian-Vault, auch für Claude
 
-Der Server schreibt den Schrank nach jeder Änderung als Markdown nach `data/wadorobu-vault/`: eine Notiz pro Teil, Standort und Outfit, dazu `Kleiderschrank.md` als Übersicht. Den Ordner in Obsidian als Vault öffnen oder in Claude hinzufügen. Eine `CLAUDE.md` darin erklärt Claude den Aufbau.
+Der Server schreibt den Schrank nach jeder Änderung als Markdown nach `data/wado-vault/`: eine Notiz pro Teil, Standort und Outfit, dazu `Kleiderschrank.md` als Übersicht. Den Ordner in Obsidian als Vault öffnen oder in Claude hinzufügen. Eine `CLAUDE.md` darin erklärt Claude den Aufbau.
 
-- **Eigener Ort:** `WADOROBU_VAULT` in `.env`, zum Beispiel ein Unterordner in einem bestehenden Vault. `aus` schaltet ihn ab. Fremde Dateien bleiben unberührt.
+- **Eigener Ort:** `WADO_VAULT` in `.env`, zum Beispiel ein Unterordner in einem bestehenden Vault. `aus` schaltet ihn ab. Fremde Dateien bleiben unberührt.
 - **Nur eine Richtung:** Die App liest den Vault nicht zurück. Umzüge machst du in der App.
 - **Eigene Notizen** unter der Trennlinie bleiben erhalten, auch beim Umbenennen. Alles darüber wird überschrieben.
 - **Kein doppelter Platz:** Fotos sind Hardlinks auf `photos/`. Liegt der Vault auf einem anderen Laufwerk, sind es Kopien.

@@ -55,7 +55,7 @@ class DetectError(Exception):
 
 
 def model_path() -> Path:
-    own = os.environ.get("WADOROBU_YOLO")
+    own = os.environ.get("WADO_YOLO")
     return Path(own).expanduser() if own else MODEL
 
 

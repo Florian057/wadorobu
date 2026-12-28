@@ -82,7 +82,7 @@ def test_vault_keeps_what_is_not_ours(tmp_path):
     store, out = Store(tmp_path / "data"), tmp_path / "vault"
     (out / "Teile").mkdir(parents=True)
     (out / "CLAUDE.md").write_text("meins")
-    (out / "Teile/Hemd.md").write_text("---\ntags: x\n---\nwadorobu: \"teil/a\"\n")
+    (out / "Teile/Hemd.md").write_text("---\ntags: x\n---\nwado: \"teil/a\"\n")
     vault = Vault(out)
     put(store, "items", "a", name="Hemd")
     put(store, "items", "b", name="hose")
@@ -115,7 +115,7 @@ def test_vault_keeps_what_is_not_ours(tmp_path):
     vault.sync(store)
     assert not (out / "Teile/Rock.md").exists()
     [kept] = (out / "Archiv").iterdir()
-    assert "Notiz zu hose" in kept.read_text() and "wadorobu:" not in kept.read_text()
+    assert "Notiz zu hose" in kept.read_text() and "wado:" not in kept.read_text()
     assert MARK in (out / "Teile/Hose.md").read_text()
 
 

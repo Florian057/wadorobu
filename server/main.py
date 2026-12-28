@@ -25,7 +25,7 @@ from .db import MissingDocument, Store
 from .vault import Vault
 
 APP_DIR = Path(__file__).parent.parent / "app"
-COOKIE = "wadorobu_session"
+COOKIE = "wado_session"
 MAX_PHOTO = 15 * 1024 * 1024
 ID = r"^[A-Za-z0-9_-]{1,64}$"
 
@@ -131,7 +131,7 @@ def create_app(data_dir: Path, password: str | None = None, vault_dir: Path | No
         return {"signedIn": signed_in(request), "analyze": claude.enabled(), "detect": yolo.enabled(), "match": matcher.enabled(), "skin": skin.enabled(), "shop": shop.enabled()}
 
     @app.post("/api/login")
-    def login(body: Login):
+    def login(body: Login, request: Request):
         now = time.monotonic()
         failures[:] = [t for t in failures if now - t < 60]
         if len(failures) >= 10:
@@ -141,7 +141,8 @@ def create_app(data_dir: Path, password: str | None = None, vault_dir: Path | No
             raise HTTPException(401, "Das Passwort stimmt nicht.")
         response = JSONResponse({"ok": True})
         response.set_cookie(
-            COOKIE, store.add_session(tag), max_age=60 * 60 * 24 * 365, httponly=True, samesite="strict"
+            COOKIE, store.add_session(tag), max_age=60 * 60 * 24 * 365, httponly=True, samesite="strict",
+            secure=request.url.scheme == "https",     # hinter Tailscale
         )
         return response
 
@@ -179,11 +180,11 @@ def create_app(data_dir: Path, password: str | None = None, vault_dir: Path | No
             return Response(as_jpeg(path), media_type="image/jpeg", headers=forever)
         return FileResponse(path, media_type="image/webp" if path.suffix == ".webp" else "image/jpeg", headers=forever)
 
-    # Erstellt nur das Bild. Die App trägt die ID danach als `shopId` beim Teil oder Outfit ein.
+    # Liefert nur die Zeichnung. Die App macht daraus ein Foto und trägt es als `shopId` beim Teil oder Outfit ein.
     @app.post("/api/shop")
     def shop_photo(body: ShopPhoto):
         if not shop.enabled():
-            raise HTTPException(503, "Shop-Bilder sind noch nicht eingerichtet.")
+            raise HTTPException(503, "Zum Zeichnen fehlt auf dem Rechner das Programm Claude Code.")
         docs = store.all()
         doc = docs[body.kind].get(body.id)
         if doc is None:
@@ -195,10 +196,10 @@ def create_app(data_dir: Path, password: str | None = None, vault_dir: Path | No
         if not paths:
             raise HTTPException(422, "Dafür braucht es zuerst ein Foto.")
         try:
-            image = shop.create(body.kind, [as_jpeg(p) for p in paths])
+            svg = shop.create(body.kind, [as_jpeg(p) for p in paths])
         except shop.ShopError as e:
             raise HTTPException(502, str(e))
-        return {"id": store.add_photo(image)}
+        return {"svg": svg}
 
     # Schnitt für den Avatar: Farben, Ärmel, Muster und Aufdruck als Zahlen und Pfade
     @app.get("/api/photos/{photo_id}/pattern/{slot}")

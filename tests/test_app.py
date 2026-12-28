@@ -36,9 +36,9 @@ class Server:
 
 @pytest.fixture(autouse=True)
 def no_claude(monkeypatch):
-    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WADOROBU_CLAUDE", "GEMINI_API_KEY"):
+    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WADO_CLAUDE", "GEMINI_API_KEY"):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("WADOROBU_YOLO", "/gibt/es/nicht.pt")
+    monkeypatch.setenv("WADO_YOLO", "/gibt/es/nicht.pt")
     monkeypatch.setattr("server.match.MODEL", Path("/gibt/es/nicht"))
 
 
@@ -260,7 +260,7 @@ def test_standalone_flow(page, server, photos, tmp_path):
     page.get_by_role("button", name="Einstellungen").click()
     pick_files(page, "Importieren", [export])
     page.get_by_role("button", name="Importieren").last.click()
-    expect(page.get_by_text("keine vollständige Wadorobu-Exportdatei").first).to_be_visible()
+    expect(page.get_by_text("keine vollständige Wado-Exportdatei").first).to_be_visible()
     assert len(list((tmp_path / "zwei/photos").glob("*.webp"))) == 4
     again.stop()
     other.stop()
@@ -331,7 +331,7 @@ def test_artifact_mode(page, server, photos):
     pick_files(page, "Outfit fotografieren", photos[:1])
     expect(d.get_by_text("Vorschlag von Claude")).to_be_visible()
     expect(d.locator("[aria-pressed=true]")).to_have_count(1)
-    expect(d.get_by_label("Style")).to_have_value("Performative")
+    expect(d.get_by_label("Style")).to_have_value("Smart Casual")
     d.get_by_role("button", name="Speichern").click()
     expect(page.get_by_text("1 Outfit festgehalten")).to_be_visible()
 
@@ -406,8 +406,8 @@ def test_avatar_front_page(page, tmp_path):
                 ("loafer", "Braune Loafer", "Schuhe", "Braun", "Business", "a"), ("blazer", "Blauer Blazer", "Jacke", "Blau", "Business", "a"),
                 ("shirt", "Rotes T-Shirt", "Oberteil", "Rot", "Casual", "a"), ("shirt2", "Grünes T-Shirt", "Oberteil", "Grün", "Casual", "a"),
                 ("jeans", "Jeans", "Hose", "Blau", "Casual", "a"), ("sneaker", "Weiße Sneaker", "Schuhe", "Weiß", "Casual", "a"),
-                ("band", "Vintage Bandshirt", "Oberteil", "Schwarz", "Performative", "a"), ("weit", "Weite Hose", "Hose", "Beige", "Performative", "a"),
-                ("bag", "Stofftasche", "Accessoire", "Bunt", "Performative", "a"), ("lauf", "Laufshirt", "Sportkleidung", "Gelb", "Sport", "b")]
+                ("band", "Vintage Bandshirt", "Oberteil", "Schwarz", "Smart Casual", "a"), ("weit", "Weite Hose", "Hose", "Beige", "Smart Casual", "a"),
+                ("bag", "Stofftasche", "Accessoire", "Bunt", "Smart Casual", "a"), ("lauf", "Laufshirt", "Sportkleidung", "Gelb", "Sport", "b")]
     store.commit([{"type": "set", "collection": "locations", "id": i, "data": {"name": n, "order": o}} for o, (i, n) in enumerate([("a", "Wohnung"), ("b", "Elternhaus")])]
                  + [{"type": "set", "collection": "items", "id": i, "data": {"name": n, "category": c, "color": f, "styles": [st], "locationId": l, "createdAt": 1}}
                     for i, n, c, f, st, l in wardrobe])

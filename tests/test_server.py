@@ -35,9 +35,9 @@ def op(kind, coll, id, data=None):
 
 @pytest.fixture(autouse=True)
 def no_claude(monkeypatch):
-    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WADOROBU_CLAUDE", "GEMINI_API_KEY"):
+    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WADO_CLAUDE", "GEMINI_API_KEY"):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("WADOROBU_YOLO", "/gibt/es/nicht.pt")     # nie das echte Modell
+    monkeypatch.setenv("WADO_YOLO", "/gibt/es/nicht.pt")     # nie das echte Modell
 
 
 def test_data_survives_restart(tmp_path):
@@ -73,7 +73,7 @@ def test_photos(tmp_path):
     assert c.post("/api/photos", content=JPEG + b"x" * (15 * 1024 * 1024), headers=head).status_code == 413
     c.delete(f"/api/photos/{pid}")
     assert c.get(f"/api/photos/{pid}").status_code == 404
-    assert c.get("/api/photos/..%2Fwadorobu.db").status_code == 404
+    assert c.get("/api/photos/..%2Fwado.db").status_code == 404
 
 
 def test_password_mode(tmp_path):
@@ -90,7 +90,7 @@ def test_password_mode(tmp_path):
 def test_new_password_ends_old_sessions(tmp_path):
     old = client(tmp_path, "alt")
     old.post("/api/login", json={"password": "alt"})
-    cookies = {"wadorobu_session": old.cookies["wadorobu_session"]}
+    cookies = {"wado_session": old.cookies["wado_session"]}
     assert client(tmp_path, "alt").get("/api/data", cookies=cookies).status_code == 200
     assert client(tmp_path, "neu").get("/api/data", cookies=cookies).status_code == 401
 
@@ -116,7 +116,7 @@ def test_analyze(tmp_path, monkeypatch):
 
 
 def test_detect_endpoint(tmp_path, monkeypatch):
-    monkeypatch.setenv("WADOROBU_YOLO", str(tmp_path / "fehlt.pt"))
+    monkeypatch.setenv("WADO_YOLO", str(tmp_path / "fehlt.pt"))
     c, body = client(tmp_path), {"photo": base64.b64encode(JPEG).decode()}
     assert c.get("/api/session").json()["detect"] is False
     assert c.post("/api/detect", json=body).status_code == 503

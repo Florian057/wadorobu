@@ -29,7 +29,7 @@
     downloads: { async save(f) { window.__saved = await f.data.text(); return { status: "saved" }; } },
   };
   window.__answer = p => p.includes("mitnehmen") ? { items: [1, 99], unsure: [2], unknown: ["graue <i>Socken</i>"] }
-    : p.includes("<kleiderschrank>") ? { items: [1, 99], style: "Performative" }
+    : p.includes("<kleiderschrank>") ? { items: [1, 99], style: "Smart Casual" }
     : { name: "<b>Trikot</b> Heim", category: "Sportkleidung", color: "Blau", styles: ["Sport"], hockeyType: "Trikot", number: "17" };
   window.claude = { use: async n => api[n] ?? null };
   const real = window.fetch;

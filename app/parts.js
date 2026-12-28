@@ -14,7 +14,7 @@ async function markParts(blob, parts, active = null) {
   ctx.textBaseline = "top";
   for (const p of [...parts].sort((a, b) => (a === active) - (b === active))) {
     const [x1, y1, x2, y2] = p.box.map((v, i) => v * (i % 2 ? canvas.height : canvas.width));
-    const strong = !active || p === active, color = strong ? "#e00000" : "rgba(255,255,255,.8)";
+    const strong = !active || p === active, color = strong ? "#5ce1e6" : "rgba(255,255,255,.8)";
     ctx.strokeStyle = color;
     ctx.lineWidth = (strong ? 2 : 1) * unit;
     ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);

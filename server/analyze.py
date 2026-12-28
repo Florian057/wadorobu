@@ -14,11 +14,11 @@ class AnalyzeError(Exception):
 
 
 def enabled() -> bool:
-    # WADOROBU_CLAUDE=1 nutzt eine vorhandene Anmeldung über `ant auth login`.
+    # WADO_CLAUDE=1 nutzt eine vorhandene Anmeldung über `ant auth login`.
     return bool(
         os.environ.get("ANTHROPIC_API_KEY")
         or os.environ.get("ANTHROPIC_AUTH_TOKEN")
-        or os.environ.get("WADOROBU_CLAUDE") == "1"
+        or os.environ.get("WADO_CLAUDE") == "1"
     )
 
 

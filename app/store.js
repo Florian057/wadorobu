@@ -36,7 +36,7 @@ async function serverStore() {
   async function call(path, options = {}) {
     let res;
     try { res = await fetch("/api/" + path, options); }
-    catch { throw new StoreError("Der Wadorobu-Server ist nicht erreichbar. Läuft start.py noch?", "offline"); }
+    catch { throw new StoreError("Der Wado-Server ist nicht erreichbar. Läuft start.py noch?", "offline"); }
     if (res.ok) return res.json();
     const detail = (await res.json().catch(() => ({}))).detail;
     throw new StoreError(typeof detail === "string" ? detail : `Fehler ${res.status}`, res.status);
@@ -90,7 +90,7 @@ async function serverStore() {
     match: async blob => session.match ? call("match", json({ photo: await toBase64(blob) }))
       : { token: "", parts: (await call("detect", json({ photo: await toBase64(blob) }))).parts },
     canShop: () => Boolean(session.shop),
-    shop: async (kind, id) => (await call("shop", json({ kind, id }))).id,
+    async shop(kind, id) { return this.addPhoto(await svgToJpeg((await call("shop", json({ kind, id }))).svg)); },
     learn: (token, outfit, pairs) => call("learn", json({ token, outfit, pairs })),
     async saveFile(name, blob) {
       const a = document.createElement("a");
@@ -254,10 +254,29 @@ async function shrinkPhoto(file, max = 1200) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+// Claude liefert eine Zeichnung als SVG. Als <img> geladen, führt der Browser darin nichts aus und lädt nichts nach.
+async function svgToJpeg(svg) {
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode().catch(() => { throw new StoreError("Die Zeichnung ist nichts geworden. Versuch es noch mal."); });
+    const canvas = document.createElement("canvas");
+    canvas.width = 960; canvas.height = 1200;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(r => canvas.toBlob(r, "image/jpeg", 0.9));
+    if (!blob) throw new StoreError("Die Zeichnung lässt sich nicht speichern.");
+    return blob;
+  } finally { URL.revokeObjectURL(url); }
+}
+
 // Export: ein JSON-Array mit einem Eintrag pro Zeile, damit der Import nie alles auf einmal lesen muss.
 async function exportAll(store, data, onProgress) {
   const ids = photoIds(data), parts = [], missing = [];
-  parts.push("[\n" + JSON.stringify({ wadorobu: 1, exportedAt: new Date().toISOString(), data }));
+  parts.push("[\n" + JSON.stringify({ wado: 1, exportedAt: new Date().toISOString(), data }));
   for (const [i, id] of ids.entries()) {
     onProgress(i, ids.length);
     const res = await fetch(store.photoUrl(id, true)).catch(() => null);
@@ -288,7 +307,7 @@ async function* linesOf(file) {
 }
 
 async function importAll(store, current, file, onProgress) {
-  const bad = () => new StoreError("Das ist keine vollständige Wadorobu-Exportdatei.", "format");
+  const bad = () => new StoreError("Das ist keine vollständige Wado-Exportdatei.", "format");
   let head = null, closed = false, count = 0;
   const map = new Map();
   try {
@@ -299,7 +318,7 @@ async function importAll(store, current, file, onProgress) {
       let row;
       try { row = JSON.parse(line); } catch { throw bad(); }
       if (!head) {
-        if (row.wadorobu !== 1 || typeof row.data !== "object") throw bad();
+        if ((row.wado ?? row.wadorobu) !== 1 || typeof row.data !== "object") throw bad();
         head = row.data;
         continue;
       }

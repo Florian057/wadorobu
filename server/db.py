@@ -36,7 +36,10 @@ class Store:
     def __init__(self, data_dir: Path):
         self.photos = data_dir / "photos"
         self.photos.mkdir(parents=True, exist_ok=True)
-        self.path = data_dir / "wadorobu.db"
+        self.path = data_dir / "wado.db"
+        old = data_dir / "wadorobu.db"      # früherer Name der App
+        if old.exists() and not self.path.exists():
+            old.rename(self.path)
         with self._connect() as con:
             con.execute(
                 "CREATE TABLE IF NOT EXISTS docs ("
