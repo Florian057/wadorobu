@@ -36,8 +36,9 @@ class Server:
 
 @pytest.fixture(autouse=True)
 def no_claude(monkeypatch):
-    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WADO_CLAUDE", "GEMINI_API_KEY"):
+    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WADO_CLAUDE"):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr("server.shop.program", lambda: None)
     monkeypatch.setenv("WADO_YOLO", "/gibt/es/nicht.pt")
     monkeypatch.setattr("server.match.MODEL", Path("/gibt/es/nicht"))
 
@@ -165,8 +166,7 @@ def test_standalone_flow(page, server, photos, tmp_path):
     assert size == 1200
 
     tab(page, "Sport")
-    expect(page.get_by_text("Trainingsset: In Wohnung fehlen Stutzen und Sport-T-Shirt")).to_be_visible()
-    expect(page.get_by_text("in Elternhaus", exact=True)).to_be_visible()
+    expect(page.get_by_role("group", name="Trainingsset in Wohnung").get_by_text("Es fehlen Stutzen (in Elternhaus) und Sport-T-Shirt")).to_be_visible()
     no_overflow(page)
     shot(page, "hockey-unvollstaendig")
 
@@ -179,15 +179,15 @@ def test_standalone_flow(page, server, photos, tmp_path):
     expect(page.get_by_text("1 Teil nach Wohnung", exact=True)).to_be_visible()
     no_overflow(page)
     tab(page, "Sport")
-    expect(page.get_by_text("Trainingsset: In Wohnung fehlt Sport-T-Shirt")).to_be_visible()
+    expect(page.get_by_role("group", name="Trainingsset in Wohnung").get_by_text("Es fehlt Sport-T-Shirt")).to_be_visible()
     shot(page, "hockey-komplett")
     tab(page, "Umziehen")
     page.get_by_role("button", name="Rückgängig").click()
     expect(page.get_by_text("Noch keine.")).to_be_visible()
     tab(page, "Sport")
-    expect(page.get_by_text("Trainingsset: In Wohnung fehlen Stutzen und Sport-T-Shirt")).to_be_visible()
-    page.get_by_role("button", name="Alles nach Elternhaus").click()
-    expect(page.get_by_text("Trainingsset: In Elternhaus fehlt Sport-T-Shirt")).to_be_visible()
+    expect(page.get_by_role("group", name="Trainingsset in Wohnung").get_by_text("Es fehlen Stutzen (in Elternhaus) und Sport-T-Shirt")).to_be_visible()
+    page.get_by_role("button", name="Trainingsset nach Elternhaus").click()
+    expect(page.get_by_role("group", name="Trainingsset in Elternhaus").get_by_text("Es fehlt Sport-T-Shirt")).to_be_visible()
 
     # Voller Standort lässt sich nicht löschen
     tab(page, "Umziehen")
@@ -250,7 +250,7 @@ def test_standalone_flow(page, server, photos, tmp_path):
     folder(page, "Oberteil").get_by_role("button", name="Oxfordhemd").click()
     page.get_by_role("button", name="Teil löschen").click()
     page.get_by_role("button", name="Löschen", exact=True).click()
-    expect(page.get_by_text("3 Teile an einem Standort")).to_be_visible()
+    expect(page.get_by_text("3 Teile an 2 Standorten")).to_be_visible()
     expect(page.locator(".folder-open")).to_have_count(0)       # leerer Ordner schließt sich
     page.wait_for_timeout(200)
     assert len(list((tmp_path / "zwei/photos").glob("*.webp"))) == 4
@@ -414,7 +414,7 @@ def test_avatar_front_page(page, tmp_path):
     s = Server(tmp_path / "data")
     page.goto(s.url)
     # Nur Styles, für die am Standort etwas liegt
-    hint = lambda name: page.get_by_role("group", name="Vorschlag für").get_by_role("button", name=name)
+    hint = lambda name: page.get_by_role("group", name="Vorschlag für").get_by_role("button", name=name, exact=True)
     expect(hint("Casual")).to_be_enabled()
     expect(hint("Sport")).to_be_disabled()
     expect(page.locator(".slide")).to_have_count(1)
@@ -698,7 +698,7 @@ def test_running_shoes(page, server, tmp_path):
                  + [{"type": "set", "collection": "items", "id": "alt", "data": {"name": "Blaue Laufschuhe", "category": "Schuhe", "color": "Blau", "locationId": "b"}}])
     page.goto(server.url + "/#hockey")      # alter Link
     running = page.get_by_role("region", name="Laufen")
-    expect(running.get_by_text("Laufset: In Elternhaus fehlen Sportoberteil und Sporthose")).to_be_visible()
+    expect(running.get_by_role("group", name="Laufset in Elternhaus").get_by_text("Es fehlen Sportoberteil und Sporthose")).to_be_visible()
     expect(page.get_by_role("region", name="Hockey").get_by_text("Leg deine Trikots")).to_be_visible()
     running.get_by_role("button", name="Ohne Foto").click()
     d = page.get_by_role("dialog")
@@ -713,7 +713,8 @@ def test_running_shoes(page, server, tmp_path):
     d.get_by_text("Bearbeiten", exact=True).click()
     d.get_by_role("combobox", name="Sport", exact=True).select_option("")
     d.get_by_role("button", name="Änderungen speichern").click()
-    expect(running.get_by_text("Laufset: In Wohnung fehlen Sportoberteil und Sporthose")).to_be_visible()
+    expect(running.get_by_role("group", name="Laufset in Wohnung").get_by_text("Es fehlen Sportoberteil und Sporthose")).to_be_visible()
+    expect(running.get_by_role("button", name="Blaue Laufschuhe")).to_have_count(0)
     assert store.all()["items"]["alt"]["sport"] is None
 
 
@@ -733,15 +734,17 @@ def test_running_sets(page, server, tmp_path):
     put("l", "Brooks", category="Schuhe", sport={"name": "Laufen", "type": "Laufschuhe"})
     page.goto(server.url + "/#sport")
     game, run = page.get_by_role("region", name="Hockey"), page.get_by_role("region", name="Laufen")
-    expect(game.get_by_text("Spielset: In Wohnung fehlen Trikot weiß und Stutzen weiß")).to_be_visible()
-    expect(game.get_by_text("Trainingsset: In Wohnung fehlt Sport-T-Shirt")).to_be_visible()     # Trikot zählt nicht
-    expect(run.get_by_text("Laufset: In Wohnung fehlt Sportoberteil")).to_be_visible()
+    expect(game.get_by_text("Es fehlen Trikot weiß und Stutzen weiß")).to_be_visible()
+    expect(game.get_by_role("group", name="Trainingsset").get_by_text("Es fehlt Sport-T-Shirt")).to_be_visible()     # Trikot zählt nicht
+    expect(run.get_by_text("Es fehlt Sportoberteil")).to_be_visible()
+    # Am Handy steht Laufen ohne Scrollen auf dem ersten Bildschirm
+    assert page.evaluate("document.querySelector('[aria-label=Laufen]').getBoundingClientRect().top") < 600
     put("t2", "Trikot hell", "Weiß", **hockey("Trikot"))
     put("s2", "Stutzen hell", "Weiß", **hockey("Stutzen"))
     put("o", "Funktionsshirt", category="Oberteil", styles=["Sport"])
     page.reload()
     for box, name in ((game, "Spielset"), (game, "Trainingsset"), (run, "Laufset")):
-        expect(box.get_by_text(f"{name} komplett in Wohnung")).to_be_visible()
+        expect(box.get_by_role("group", name=f"{name} in Wohnung").get_by_text("komplett")).to_be_visible()
     expect(page.get_by_text("Handschuhe")).to_have_count(0)
     no_overflow(page)
     shot(page, "sets")
@@ -776,8 +779,9 @@ def test_shop_mode(page, server, photos, monkeypatch, tmp_path):
     expect(d.locator(".big.shop")).to_have_count(0)
     expect(d.locator(".big img")).to_be_visible()
 
-    monkeypatch.setenv("GEMINI_API_KEY", "x")
-    monkeypatch.setattr("server.shop.create", lambda kind, sent: photos[1 if kind == "items" else 2].read_bytes())
+    # Claude liefert ein SVG, der Browser macht daraus das Foto
+    monkeypatch.setattr("server.shop.program", lambda: "claude")
+    monkeypatch.setattr("server.shop._ask", lambda prompt, sent: f'Hier: <svg viewBox="0 0 800 1000"><circle cx="400" cy="500" r="300" fill="{"teal" if "wichtigste" in prompt else "navy"}"/></svg>')
     page.reload()
     first = page.locator(".folder img").first
     own = first.get_attribute("src")

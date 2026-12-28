@@ -930,7 +930,7 @@ const VIEWS = {
           locs.length > 1 && h("div", { cls: "send" }, h("span", { cls: "label" }, "Set nach"), locs.filter(o => o.id !== l.id).map(o =>
             h("button", { "aria-label": `${name} nach ${o.name}`, onclick: act(() => move(here.map(i => i.id), o.id, { from: l.id })) }, o.name)))) };
       };
-      const card = (name, ...c) => h("article", { cls: "set", "aria-label": name }, h("h3", {}, name), c);
+      const card = (name, ...c) => h("article", { cls: "set", "aria-label": name }, h("h3", {}, name), ...c);
       // Der Ort, an dem am wenigsten fehlt, steht oben
       const cards = sets.map(([name, parts]) => {
         const spots = locs.map(l => spot(name, parts, l)).filter(s => s.have).sort((a, b) => a.lack - b.lack);

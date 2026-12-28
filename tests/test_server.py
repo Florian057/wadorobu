@@ -1,5 +1,6 @@
 import base64
 import io
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -35,8 +36,9 @@ def op(kind, coll, id, data=None):
 
 @pytest.fixture(autouse=True)
 def no_claude(monkeypatch):
-    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WADO_CLAUDE", "GEMINI_API_KEY"):
+    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "WADO_CLAUDE"):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr("server.shop.program", lambda: None)      # nie das echte Claude Code
     monkeypatch.setenv("WADO_YOLO", "/gibt/es/nicht.pt")     # nie das echte Modell
 
 
@@ -257,18 +259,18 @@ def test_shop_photo(tmp_path, monkeypatch):
            op("set", "outfits", "o", {"date": "2026-01-01", "itemIds": ["a", "b", "weg"]}))
     ask = lambda kind, id: c.post("/api/shop", json={"kind": kind, "id": id})
     assert c.get("/api/session").json()["shop"] is False and ask("items", "a").status_code == 503
-    # Schlüssel da, Aufruf noch nicht eingebaut: verständliche Meldung statt Absturz
-    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    # Programm da, startet aber nicht: verständliche Meldung statt Absturz
+    monkeypatch.setattr(shop, "program", lambda: str(tmp_path / "gibt-es-nicht"))
     assert c.get("/api/session").json()["shop"] is True
     r = ask("items", "a")
-    assert r.status_code == 502 and "noch nicht eingebaut" in r.json()["detail"]
+    assert r.status_code == 502 and "ließ sich nicht starten" in r.json()["detail"]
     seen = []
-    monkeypatch.setattr(shop, "create", lambda kind, photos: seen.append((kind, photos)) or picture("blue"))
-    made = ask("items", "a").json()["id"]
-    assert ask("outfits", "o").json()["id"] == made      # Outfit ohne Foto: die Fotos seiner Teile
+    monkeypatch.setattr(shop, "create", lambda kind, photos: seen.append((kind, photos)) or "<svg/>")
+    assert ask("items", "a").json() == ask("outfits", "o").json() == {"svg": "<svg/>"}      # Outfit ohne Foto: die Fotos seiner Teile
+    made = c.post("/api/photos", content=picture("blue"), headers={"content-type": "image/jpeg"}).json()["id"]
     assert [(k, len(p), p[0][:3]) for k, p in seen] == [("items", 1, b"\xff\xd8\xff"), ("outfits", 1, b"\xff\xd8\xff")]
     assert ask("items", "b").status_code == 422 and ask("items", "weg").status_code == 404
-    # Eine fremde Seite kann ohne JSON-Kopf keine Kosten auslösen
+    # Eine fremde Seite kann ohne JSON-Kopf keine Zeichnung auslösen
     assert c.post("/api/shop", content=b'{"kind":"items","id":"a"}', headers={"content-type": "text/plain"}).status_code == 422
     commit(c, op("patch", "items", "a", {"shopId": made}))
     c.delete(f"/api/photos/{made}")
@@ -276,3 +278,72 @@ def test_shop_photo(tmp_path, monkeypatch):
     commit(c, op("patch", "items", "a", {"shopId": None}))
     c.delete(f"/api/photos/{made}")
     assert c.get(f"/api/photos/{made}").status_code == 404 and c.get(f"/api/photos/{pid}").status_code == 200
+
+
+def test_drawing_uses_the_subscription(tmp_path, monkeypatch):
+    """Der Aufruf bekommt nie einen API-Key, und Fehler von Claude Code werden verständlich."""
+    from server import shop
+    calls = []
+    answer = {"type": "result", "is_error": False, "result": "<svg viewBox='0 0 8 10'><path d='M0 0h8v10z'/></svg>"}
+
+    def run(command, **k):
+        calls.append((command, k))
+        return SimpleNamespace(stdout="kein json\n" + json.dumps(answer) + "\n", stderr="")
+    monkeypatch.setattr(shop, "program", lambda: "claude")
+    monkeypatch.setattr(shop.subprocess, "run", run)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "geheim")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "geheim")
+    assert "<path" in shop.create("items", [picture("red")])
+    [(command, k)] = calls
+    assert not any(name.startswith(("ANTHROPIC_", "CLAUDE")) for name in k["env"]) and "geheim" not in str(k["env"].values())
+    assert command[command.index("--tools") + 1] == "" and "--bare" not in command      # --bare würde einen API-Key verlangen
+    for text, hint in (("Not logged in · Please run /login", "nicht angemeldet"), ("You've hit your session limit", "Limit"), ("kaputt", "nicht zeichnen")):
+        answer.update(is_error=True, result=text)
+        with pytest.raises(shop.ShopError, match=hint):
+            shop.create("items", [picture("red")])
+    assert not shop._one.locked()
+
+
+def test_drawing_is_cleaned():
+    from server import shop
+    svg = shop.clean("""```svg
+<svg viewBox="0 0 800 1000" onload="alert(1)"><defs><filter id="f"><feTurbulence baseFrequency="1"/><feImage href="https://x.de/a"/></filter></defs>
+<script>alert(1)</script><style>*{fill:url(https://x.de)}</style><foreignObject><b/></foreignObject><image href="https://x.de/a.png"/>
+<g filter="url(#f)" fill="url(https://x.de/b)"><path d="M0 0"/><use href="#a"/><use href="https://x.de/c"/></g></svg>
+```""")
+    assert "x.de" not in svg and "alert" not in svg and "foreignObject" not in svg and "feImage" not in svg
+    assert 'filter="url(#f)"' in svg and "feTurbulence" in svg and 'href="#a"' in svg and 'width="960"' in svg
+    for bad in ("Das geht nicht.", "<svg><g></svg>", '<!DOCTYPE svg [<!ENTITY a "b">]><svg><!ENTITY x></svg>'):
+        with pytest.raises(shop.ShopError):
+            shop.clean(bad)
+
+
+def test_old_name_is_migrated(tmp_path, monkeypatch):
+    """Aus der Zeit als „Wadorobu“: Datenbank und Vault ziehen mit, eigene Notizen bleiben."""
+    import start
+    from server.vault import MARK, OLD_MARK, Vault
+    store = Store(tmp_path)
+    store.commit([op("set", "items", "a", {"name": "Hemd", "styles": ["Performative"]})])
+    (tmp_path / "wado.db").rename(tmp_path / "wadorobu.db")
+    Vault(tmp_path / "wadorobu-vault").sync(Store(tmp_path))
+    note = tmp_path / "wadorobu-vault/Teile/Hemd.md"
+    note.write_text(note.read_text("utf-8").replace("wado:", "wadorobu:").replace(MARK, OLD_MARK) + "Meine Notiz\n", "utf-8")
+    monkeypatch.delenv("WADO_VAULT", raising=False)
+    out = start.vault_dir(tmp_path)
+    assert out.name == "wado-vault" and not (tmp_path / "wadorobu.db").exists() and not (tmp_path / "wadorobu-vault").exists()
+    vault = Vault(out)
+    vault.sync(Store(tmp_path))
+    text = (out / "Teile/Hemd.md").read_text("utf-8")
+    assert vault.error == "" and [p.name for p in (out / "Teile").iterdir()] == ["Hemd.md"]
+    assert text.count("Meine Notiz") == 1 and text.count("# Hemd") == 1 and OLD_MARK not in text and "wadorobu" not in text
+    assert "Smart Casual" in text and "Performative" not in text
+
+
+def test_app_is_installable(tmp_path):
+    c = client(tmp_path)
+    icons = c.get("/manifest.webmanifest").json()["icons"]
+    assert all(c.get("/" + i["src"]).status_code == 200 for i in icons) and c.get("/icon-180.png").status_code == 200
+    # Hinter Tailscale kommt https an, dann ist auch das Cookie nur für https
+    c = TestClient(create_app(tmp_path, "pw"), base_url="https://pc.tail1.ts.net")
+    assert "Secure" in c.post("/api/login", json={"password": "pw"}).headers["set-cookie"]
+    assert c.get("/api/data").status_code == 200

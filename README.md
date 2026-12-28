@@ -7,11 +7,44 @@ Digitaler Kleiderschrank: Welches Teil liegt an welchem Standort, ist das Hockey
 ```bash
 python3 start.py          # nur auf diesem Rechner: http://localhost:8420
 python3 start.py --lan    # auch fürs Handy im selben WLAN, mit Passwort
+python3 start.py --server # Dauerbetrieb hinter Tailscale, siehe unten
 ```
 
 Beim ersten Start lädt das Skript die nötigen Pakete in `.venv`. Danach läuft alles ohne Internet. Mit `--lan` zeigt das Terminal die Adresse fürs Handy und das Passwort.
 
-`--lan` überträgt unverschlüsselt (http). Nutze es nur in einem WLAN, dem du vertraust. Für den Zugriff von unterwegs braucht es ein Hosting mit https, das ist noch nicht eingebaut.
+`--lan` überträgt unverschlüsselt (http). Nutze es nur in einem WLAN, dem du vertraust. Von unterwegs geht es über Tailscale.
+
+## Eigener Server auf Windows, mit App fürs Handy
+
+Der Windows-Rechner läuft durch, [Tailscale](https://tailscale.com) verbindet ihn verschlüsselt mit deinen Geräten. Die App ist nicht im Internet sichtbar, nur in deinem Tailscale-Netz, und fragt zusätzlich einmal pro Gerät nach dem Passwort.
+
+1. **Code holen:** Dieses Repository klonen (`git clone`, mit [Git für Windows](https://git-scm.com/downloads/win)) oder als ZIP laden und entpacken, zum Beispiel nach `C:\Wado`.
+2. **Schrank mitnehmen:** Wado auf dem bisherigen Rechner beenden und den Ordner `data` in den neuen Wado-Ordner kopieren. `models` darf auch mit, dann entfällt der Download.
+3. **Einrichten:** `windows\einrichten.bat` doppelklicken. Das Skript installiert Python und die Pakete, startet Wado bei jedem Hochfahren und gibt es in Tailscale frei. Vor Installationen und Energie-Einstellungen fragt es. Am Ende stehen Adresse und Passwort im Fenster.
+4. **Handy:** Tailscale-App installieren und mit demselben Konto anmelden. Dann die Adresse (`https://….ts.net`) öffnen und installieren:
+   - iPhone, Safari: Teilen, „Zum Home-Bildschirm“
+   - Android, Chrome: Menü, „App installieren“
+
+Ab dann ist der Windows-Rechner der einzige Ort für die Daten. Öffne auch am Laptop die Tailscale-Adresse, sonst pflegst du zwei getrennte Schränke.
+
+- **Aktualisieren:** `windows\aktualisieren.bat`. **Meldungen:** `data\server.log`.
+- **Backup:** den Ordner `data` kopieren.
+- **Shop-Bilder:** brauchen Claude Code auch auf dem Windows-Rechner, einmal mit `claude` angemeldet.
+- **Wieder entfernen:** `tailscale serve reset`, in der Aufgabenplanung die Aufgabe „Wado“ löschen, dann den Ordner.
+- **Nicht `tailscale funnel` benutzen:** Das stellt die App ins offene Internet.
+
+### Was der Rechner können muss
+
+Gemessen auf einem Mac mit M4, 35 Fotos. Windows-Werte weichen ab.
+
+| | Gemessen | Empfehlung |
+|---|---|---|
+| Arbeitsspeicher | 100 MB nach dem Start, 800 MB nach der ersten Erkennung | Rechner mit 8 GB |
+| Festplatte | 1,2 GB für Programm und Modelle, etwa 85 KB pro Foto | 5 GB frei |
+| Prozessor | 0,1 s pro Erkennung, im Leerlauf unter 1 % | jeder 64-Bit-Prozessor der letzten zehn Jahre, keine Grafikkarte nötig |
+| System | | Windows 10 oder 11, 64 Bit, Python 3.11 bis 3.13 |
+
+**Strom:** Wado selbst braucht fast nichts, der laufende Rechner schon. Watt im Leerlauf × 8,76 ergibt kWh im Jahr: 40 W sind rund 350 kWh, bei 35 ct etwa 120 €. Ein Mini-PC mit 8 W liegt bei etwa 25 €.
 
 ## Kleidungserkennung (optional)
 
@@ -36,7 +69,7 @@ Das installiert einmalig [Ultralytics](https://github.com/ultralytics/ultralytic
 
 ### Claude
 
-Mit eigenem Claude-Zugang macht die App Vorschläge. Dafür geht jedes neue Foto an die Claude-API und kostet dort Geld.
+Aus, solange du nichts einträgst. Mit eigenem API-Zugang macht die App Vorschläge. Dafür geht jedes neue Foto an die Claude-API und kostet dort Geld.
 
 `.env.example` nach `.env` kopieren und `ANTHROPIC_API_KEY` eintragen. Oder ohne Key: `ant auth login` und `WADO_CLAUDE=1` in `.env` ([ant CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)).
 
@@ -52,10 +85,7 @@ Der Schrank legt für jede Kategorie von selbst einen Ordner an. Oben rechts wec
 
 Ein Shop-Bild erstellst du beim Teil unter „Bearbeiten“ oder im geöffneten Outfit. Mit „Eigenes Shop-Bild“ setzt du dort auch ein fertiges Bild ein, zum Beispiel aus ChatGPT. Es liegt als `shopId` neben dem Originalfoto (`photoId`). Ersetzt du das Foto, wird das Shop-Bild gelöscht.
 
-**Noch offen:** der Aufruf von Nano Banana 3. Bis dahin ist der Knopf grau.
-
-1. `create()` in `server/shop.py` ausfüllen. Es bekommt JPEGs und gibt die Bytes des fertigen Bildes zurück. Modellname und Bildanweisungen stehen in derselben Datei.
-2. `GEMINI_API_KEY` in `.env` eintragen und neu starten. Damit wird der Knopf aktiv.
+**Claude zeichnet, ohne API-Kosten:** Claude kann keine Fotos erzeugen, aber Zeichnungen als SVG-Code schreiben. `server/shop.py` schickt das Foto dafür an das Programm [Claude Code](https://code.claude.com/docs/en/setup) auf diesem Rechner. Das läuft über dessen Anmeldung und zählt zum Limit deines Abos. Ein API-Key wird dabei nie benutzt, auch wenn einer in `.env` steht. Ein Bild dauert etwa drei Minuten. Ist in deinem Claude-Konto Zusatznutzung eingeschaltet, kann Claude nach Erreichen des Limits darüber abrechnen.
 
 ## Avatar im Zeichentrick-Stil
 
@@ -70,11 +100,11 @@ Schuhe, Socken, Kleider und andere Accessoires sowie Teile ohne Foto und das Art
 
 Auf der Startseite zeigt der Avatar nur Outfits aus Teilen, die dort liegen, wo du gerade bist. „Standort erkennen“ merkt sich pro Ort eine auf etwa 100 m gerundete Position. Ab dann wählt die App den Ort beim Öffnen selbst.
 
-Browser geben die Position nur auf `localhost` oder über https frei. Mit `--lan` am Handy und im Claude-Artifact wählst du den Ort von Hand.
+Browser geben die Position nur auf `localhost` oder über https frei, also auch über Tailscale. Mit `--lan` am Handy und im Claude-Artifact wählst du den Ort von Hand.
 
 ## Sport
 
-Der Reiter „Sport“ zeigt pro Sportart, wo die Sachen liegen und ob an einem Ort alles Nötige da ist. Die Sets stehen in `SPORTS` in `app/app.js`:
+Der Reiter „Sport“ zeigt eine Kachel pro Set: wo die Sachen liegen, was fehlt und kleine Bilder der Teile. Am Handy wischst du seitlich durch die Sets. Teile, die zu keinem Set gehören, stehen unter „Weitere Teile“. Die Sets stehen in `SPORTS` in `app/app.js`:
 
 - **Spielset:** Trikot schwarz und weiß, Stutzen schwarz und weiß, Spielhose, Hallenschuhe. Die Farbe kommt aus dem Feld „Farbe“.
 - **Trainingsset:** Stutzen, kurze Hose, Sport-T-Shirt.
@@ -124,7 +154,10 @@ Das Artifact braucht `db` (Lesen und Schreiben nur für den Eigentümer), `asset
 | `app/parts.js` | Funde im Foto einzeichnen, ausschneiden, mit dem Schrank vergleichen |
 | `app/store.js` | Speicherschicht für beide Varianten, Export und Import |
 | `app/prompts.json` | Anweisungen für die Erkennung, von beiden Varianten genutzt |
-| `server/` | FastAPI, SQLite, Fotos, Claude-API, YOLO (`detect.py`), Wiedererkennen (`match.py`), Schnitt für den Avatar (`skin.py`), Shop-Bilder (`shop.py`), Obsidian-Vault (`vault.py`) |
+| `server/` | FastAPI, SQLite, Fotos, Claude-API, YOLO (`detect.py`), Wiedererkennen (`match.py`), Schnitt für den Avatar (`skin.py`), Zeichnungen von Claude (`shop.py`), Obsidian-Vault (`vault.py`) |
+| `windows/` | Einrichten und Aktualisieren auf einem Windows-Server |
+
+Bis Dezember 2026 hieß die App „Wadorobu“. Alte Datenbank, Vault-Ordner, Einstellungen und Exporte übernimmt sie beim Start von selbst.
 
 ## Tests
 
