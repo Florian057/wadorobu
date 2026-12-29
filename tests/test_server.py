@@ -1,6 +1,7 @@
 import base64
 import io
 import json
+import sys
 from types import SimpleNamespace
 
 import httpx
@@ -235,6 +236,29 @@ def test_pattern_reads_the_garment(tmp_path, monkeypatch):
     assert "bands" not in cut and "side" not in cut and rgb(cut["main"])[2] > 150
     yellow = rgb(cut["art"]["shapes"][0]["c"])
     assert yellow[0] > 200 and yellow[2] < 120 and cut["art"]["shapes"][0]["d"].startswith("M")
+    # Feine Streifen, quer und längs: Abstand und beide Farben statt einer Liste
+    def read(paint):
+        paint()
+        data = io.BytesIO()
+        image.save(data, "JPEG", quality=95)
+        new = c.post("/api/photos", content=data.getvalue(), headers={"content-type": "image/jpeg"}).json()["id"]
+        return c.get(f"/api/photos/{new}/pattern/top").json()
+    def lines(down):
+        draw.rectangle([120, 100, 280, 420], fill="#e8e8e8")
+        for at in range(122, 280, 12) if down else range(104, 420, 12):
+            draw.rectangle([at, 100, at + 3, 420] if down else [120, at, 280, at + 3], fill="#101830")
+    for down, way in ((False, "quer"), (True, "längs")):
+        cut = read(lambda: lines(down))
+        s = cut["stripes"]
+        assert "bands" not in cut and "art" not in cut and s["way"] == way and abs(s["gap"] - 12 / 160) < .02 and s["w"] < .5
+        assert min(rgb(s["c"])) > 190 and max(rgb(s["c2"])) < 110 and cut["main"] == s["c"]
+    # Mehrteiliger Aufdruck über fast die ganze Breite: kein Strickmuster, und kein Stück fehlt
+    def print_():
+        draw.rectangle([120, 100, 280, 420], fill="#e8e8e8")
+        for y, fill in ((180, "#cf2027"), (230, "#101010"), (280, "#1f4fa8")):
+            draw.rectangle([140, y, 260, y + 22], fill=fill)
+    cut = read(print_)
+    assert "bands" not in cut and "stripes" not in cut and len(cut["art"]["shapes"]) >= 3
     # Freigestellt: gerade gerückt, Ecken durchsichtig, Teil deckend
     r = c.get(f"/api/photos/{pid}/shop/top")
     cut = Image.open(io.BytesIO(r.content))
@@ -283,25 +307,45 @@ def test_shop_photo(tmp_path, monkeypatch):
 def test_drawing_uses_the_subscription(tmp_path, monkeypatch):
     """Der Aufruf bekommt nie einen API-Key, und Fehler von Claude Code werden verständlich."""
     from server import shop
-    calls = []
-    answer = {"type": "result", "is_error": False, "result": "<svg viewBox='0 0 8 10'><path d='M0 0h8v10z'/></svg>"}
-
-    def run(command, **k):
-        calls.append((command, k))
-        return SimpleNamespace(stdout="kein json\n" + json.dumps(answer) + "\n", stderr="")
-    monkeypatch.setattr(shop, "program", lambda: "claude")
-    monkeypatch.setattr(shop.subprocess, "run", run)
+    fake, said, seen = tmp_path / "claude", tmp_path / "said", tmp_path / "seen"
+    fake.write_text(f"""#!{sys.executable}
+import json, os, sys, time
+photo = sys.stdin.readline()
+open({str(seen)!r}, "w").write(json.dumps([sys.argv, dict(os.environ), len(photo)]))
+print("kein json")
+for line in open({str(said)!r}): print(line, end="", flush=True)
+if "HANG" in open({str(said)!r}).read(): time.sleep(30)
+""")
+    fake.chmod(0o755)
+    event = lambda **e: json.dumps({"type": "stream_event", "event": e}) + "\n"
+    result = lambda text, bad=False: json.dumps({"type": "result", "is_error": bad, "result": text}) + "\n"
+    draw = event(type="message_start") + event(type="content_block_delta", delta={"type": "text_delta", "text": "<svg><path d='M0 0'/><re"}) \
+        + event(type="content_block_delta", delta={"type": "text_delta", "text": "ct/></svg>"})
+    states, follow = [], shop._follow
+    monkeypatch.setattr(shop, "_follow", lambda line: (follow(line), states.append(shop.progress()))[0])
+    monkeypatch.setattr(shop, "program", lambda: str(fake))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "geheim")
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "geheim")
+    said.write_text(draw + result("<svg viewBox='0 0 8 10'><path d='M0 0h8v10z'/></svg>"))
     assert "<path" in shop.create("items", [picture("red")])
-    [(command, k)] = calls
-    assert not any(name.startswith(("ANTHROPIC_", "CLAUDE")) for name in k["env"]) and "geheim" not in str(k["env"].values())
+    command, env, size = json.loads(seen.read_text())
+    assert not any(name.startswith(("ANTHROPIC_", "CLAUDE")) for name in env) and "geheim" not in str(env.values()) and size > 500
     assert command[command.index("--tools") + 1] == "" and "--bare" not in command      # --bare würde einen API-Key verlangen
+    # Zwischenstand für die App, danach ist er wieder leer
+    assert [(x["step"], x["shapes"]) for x in states] == [("send", 0), ("look", 0), ("draw", 1), ("draw", 2), ("draw", 2)]
+    assert shop.progress() == {"step": "", "seconds": 0, "shapes": 0}
     for text, hint in (("Not logged in · Please run /login", "nicht angemeldet"), ("You've hit your session limit", "Limit"), ("kaputt", "nicht zeichnen")):
-        answer.update(is_error=True, result=text)
+        said.write_text(result(text, True))
         with pytest.raises(shop.ShopError, match=hint):
             shop.create("items", [picture("red")])
-    assert not shop._one.locked()
+    said.write_text("")
+    with pytest.raises(shop.ShopError, match="nicht geantwortet"):
+        shop.create("items", [picture("red")])
+    said.write_text("HANG\n")
+    monkeypatch.setattr(shop, "TIMEOUT", 1)
+    with pytest.raises(shop.ShopError, match="zu lange"):
+        shop.create("items", [picture("red")])
+    assert not shop._one.locked() and shop.progress()["step"] == ""
 
 
 def test_drawing_is_cleaned():
@@ -336,7 +380,7 @@ def test_old_name_is_migrated(tmp_path, monkeypatch):
     text = (out / "Teile/Hemd.md").read_text("utf-8")
     assert vault.error == "" and [p.name for p in (out / "Teile").iterdir()] == ["Hemd.md"]
     assert text.count("Meine Notiz") == 1 and text.count("# Hemd") == 1 and OLD_MARK not in text and "wadorobu" not in text
-    assert "Smart Casual" in text and "Performative" not in text
+    assert "Stylisch" in text and "Performative" not in text
 
 
 def test_app_is_installable(tmp_path):

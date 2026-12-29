@@ -91,10 +91,10 @@ Ein Shop-Bild erstellst du beim Teil unter „Bearbeiten“ oder im geöffneten 
 
 Der Avatar trägt gezeichnete Kleidung, keine Fotoausschnitte. Das läuft in zwei Schritten:
 
-1. **Schnitt lesen:** `pattern()` in `server/skin.py` liest aus dem Schrankfoto Farben, Ärmellänge, abgesetzte Seiten, Kragen, Reißverschluss, Querstreifen mit Strickmotiven, Hosenweite und den Aufdruck als Farbflächen. Das braucht YOLO, läuft auf deinem Rechner und wird nicht gespeichert.
-2. **Zeichnen:** `tailor()` in `app/avatar.js` verbindet das mit Name und Kategorie, `drawAvatar()` zeichnet. Der Name geht vor: „Baggy“, „Halfzip“, „Hoodie“, „Hemd“, „Strick“, „Cargo“ oder „Kurz“ bestimmen die Form.
+1. **Schnitt lesen:** `pattern()` in `server/skin.py` liest aus dem Schrankfoto Farben, Ärmellänge, abgesetzte Seiten, Kragen, Reißverschluss, gleichmäßige Streifen quer oder längs, Strickmuster, Hosenweite und den Aufdruck als Farbflächen. Streifen zählen nur, wenn sie sich fast überall auf dem Stoff wiederholen. Das braucht YOLO, läuft auf deinem Rechner und wird nicht gespeichert.
+2. **Zeichnen:** `tailor()` in `app/avatar.js` verbindet das mit deinen Angaben, `drawAvatar()` zeichnet. Deine Farbe gilt, das Foto liefert nur die Nuance: Weiß bleibt weiß, auch wenn das Foto dunkel ist. Nur bei „Bunt“ oder ohne Angabe entscheidet das Foto. Auch der Name geht vor: „Baggy“, „Halfzip“, „Hoodie“, „Hemd“, „Strick“, „Cargo“ oder „Kurz“ bestimmen die Form.
 
-Schuhe, Socken, Kleider und andere Accessoires sowie Teile ohne Foto und das Artifact zeichnet er nur nach Name und Farbe. Längsstreifen, Karos und Muster auf der ganzen Fläche erkennt er nicht.
+Schuhe, Socken, Kleider und andere Accessoires sowie Teile ohne Foto und das Artifact zeichnet er nur nach Name und Farbe. Karos und kleine Muster auf der ganzen Fläche erkennt er nicht.
 
 ## Standort erkennen
 

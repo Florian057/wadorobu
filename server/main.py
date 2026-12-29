@@ -128,7 +128,7 @@ def create_app(data_dir: Path, password: str | None = None, vault_dir: Path | No
 
     @app.get("/api/session")
     def session(request: Request):
-        return {"signedIn": signed_in(request), "analyze": claude.enabled(), "detect": yolo.enabled(), "match": matcher.enabled(), "skin": skin.enabled(), "shop": shop.enabled()}
+        return {"signedIn": signed_in(request), "analyze": claude.enabled(), "detect": yolo.enabled(), "match": matcher.enabled(), "skin": skin.enabled(), "cut": skin.VERSION, "shop": shop.enabled()}
 
     @app.post("/api/login")
     def login(body: Login, request: Request):
@@ -179,6 +179,10 @@ def create_app(data_dir: Path, password: str | None = None, vault_dir: Path | No
         if format and path.suffix == ".webp":   # für den Export, den auch das Artifact lesen kann
             return Response(as_jpeg(path), media_type="image/jpeg", headers=forever)
         return FileResponse(path, media_type="image/webp" if path.suffix == ".webp" else "image/jpeg", headers=forever)
+
+    @app.get("/api/shop/progress")
+    def shop_progress():
+        return shop.progress()
 
     # Liefert nur die Zeichnung. Die App macht daraus ein Foto und trägt es als `shopId` beim Teil oder Outfit ein.
     @app.post("/api/shop")

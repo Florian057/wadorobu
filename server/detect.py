@@ -130,7 +130,10 @@ def find(image) -> list[dict]:
     except Exception as e:
         raise DetectError("Das YOLO-Modell konnte das Foto nicht auswerten.") from e
 
+    # Im Zimmerlicht ist auch Weiß nur grau. Die hellsten Stellen im Foto sagen, wie viel Licht fehlt.
     pixels = np.asarray(image)
+    light = min(1.3, max(1, 240 / max(1, float(np.quantile(pixels.max(2), .95)))))
+    pixels = np.clip(pixels * light, 0, 255)
     found = []
     for n, (box, score, cls) in enumerate(zip(result.boxes.xyxyn.tolist(), result.boxes.conf.tolist(), result.boxes.cls.tolist())):
         label = str(result.names[int(cls)]).lower()
@@ -197,7 +200,7 @@ def color_name(pixels) -> str:
         return ""
     rgb = np.asarray(pixels, dtype=np.float32) / 255
     v = rgb.max(1)
-    keep = v >= np.quantile(v, .25)         # Falten und Schatten zählen nicht
+    keep = v >= np.quantile(v, .45)         # Falten und Schatten zählen nicht
     rgb, v = rgb[keep], v[keep]
     span = v - rgb.min(1)
     s = span / np.maximum(v, 1e-6)
@@ -206,13 +209,13 @@ def color_name(pixels) -> str:
     hue = 60 * np.where(v == r, ((g - b) / d) % 6, np.where(v == g, (b - r) / d + 2, (r - g) / d + 4))
     warm = (hue >= 15) & (hue < 68)
     pick = np.select(
-        [v < .22, (s < .13) & (v > .8), s < .13,
+        [(v < .22) | ((v < .3) & (s < .3)), warm & (s >= .08) & (s < .13) & (v > .5), (s < .13) & (v > .7), s < .13,
          warm & (s < .45) & (v > .55), (hue >= 15) & (hue < 45) & (v < .6), (hue >= 15) & (hue < 40), warm & (v > .5),
          (hue >= 45) & (hue < 165),
          (hue >= 165) & (hue < 255) & (v > .62) & (s < .6), (hue >= 165) & (hue < 255),
          (hue >= 255) & (hue < 290), (hue >= 290) & (hue < 345) & (v > .6), (hue >= 290) & (hue < 345),
          (s < .5) & (v > .65)],
-        [0, 1, 2, 3, 4, 6, 7, 8, 10, 9, 11, 12, 11, 12], default=5)
+        [0, 3, 1, 2, 3, 4, 6, 7, 8, 10, 9, 11, 12, 11, 12], default=5)
     share = np.bincount(pick, minlength=len(NAMES)) / len(pick)
     families: dict[str, float] = {}
     for name, part in zip(NAMES, share):

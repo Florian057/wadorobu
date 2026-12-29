@@ -10,6 +10,7 @@
 //   canDetect() -> bool, detect(blob) -> [{name, category, color, styles, hockeyType, confidence, box}], nur eigener Server
 //   match(blob) -> {token, parts}, learn(token, outfit, pairs): Teile wiedererkennen, nur eigener Server
 //   cut(id, slot) -> Schnitt eines Teils aus dem Foto für den Avatar, null ohne YOLO
+//   shopProgress() -> {step, seconds, shapes}, Stand der laufenden Zeichnung
 //   canShop() -> bool, shop(kind, id) -> Foto-ID: Shop-Bild für kind "items"|"outfits" erstellen, nur eigener Server
 //   saveFile(name, blob)
 //   needsLogin, login(password)
@@ -21,7 +22,6 @@ class StoreError extends Error {
   constructor(message, code) { super(message); this.code = code; }
 }
 
-const CUT = 2;
 const emptyData = () => Object.fromEntries(COLLECTIONS.map(c => [c, {}]));
 
 async function openStore() {
@@ -77,8 +77,8 @@ async function serverStore() {
     },
     photoUrl: (id, asJpeg) => "/api/photos/" + encodeURIComponent(id) + (asJpeg ? "?format=jpeg" : ""),
     // Schnitt eines Teils für den Avatar, siehe pattern() in server/skin.py. Der Browser behält das Ergebnis.
-    // CUT hochzählen, wenn sich die Berechnung ändert. Ohne YOLO gibt es keinen.
-    cut: session.skin ? (id, slot) => call(`photos/${encodeURIComponent(id)}/pattern/${slot}?v=${CUT}`) : null,
+    // Die Version nennt der Server, damit sich nach einer Änderung nichts Altes hält. Ohne YOLO gibt es keinen.
+    cut: session.skin ? (id, slot) => call(`photos/${encodeURIComponent(id)}/pattern/${slot}?v=${Number(session.cut) || 0}`) : null,
     storage: tidy => tidy ? call("storage/compact", { method: "POST" }) : call("storage"),
     removePhoto: id => call("photos/" + encodeURIComponent(id), { method: "DELETE" }),
     canAnalyze: async () => session.analyze,
@@ -90,6 +90,7 @@ async function serverStore() {
     match: async blob => session.match ? call("match", json({ photo: await toBase64(blob) }))
       : { token: "", parts: (await call("detect", json({ photo: await toBase64(blob) }))).parts },
     canShop: () => Boolean(session.shop),
+    shopProgress: () => call("shop/progress"),
     async shop(kind, id) { return this.addPhoto(await svgToJpeg((await call("shop", json({ kind, id }))).svg)); },
     learn: (token, outfit, pairs) => call("learn", json({ token, outfit, pairs })),
     async saveFile(name, blob) {

@@ -331,7 +331,7 @@ def test_artifact_mode(page, server, photos):
     pick_files(page, "Outfit fotografieren", photos[:1])
     expect(d.get_by_text("Vorschlag von Claude")).to_be_visible()
     expect(d.locator("[aria-pressed=true]")).to_have_count(1)
-    expect(d.get_by_label("Style")).to_have_value("Smart Casual")
+    expect(d.get_by_label("Style")).to_have_value("Stylisch")
     d.get_by_role("button", name="Speichern").click()
     expect(page.get_by_text("1 Outfit festgehalten")).to_be_visible()
 
@@ -406,8 +406,8 @@ def test_avatar_front_page(page, tmp_path):
                 ("loafer", "Braune Loafer", "Schuhe", "Braun", "Business", "a"), ("blazer", "Blauer Blazer", "Jacke", "Blau", "Business", "a"),
                 ("shirt", "Rotes T-Shirt", "Oberteil", "Rot", "Casual", "a"), ("shirt2", "Grünes T-Shirt", "Oberteil", "Grün", "Casual", "a"),
                 ("jeans", "Jeans", "Hose", "Blau", "Casual", "a"), ("sneaker", "Weiße Sneaker", "Schuhe", "Weiß", "Casual", "a"),
-                ("band", "Vintage Bandshirt", "Oberteil", "Schwarz", "Smart Casual", "a"), ("weit", "Weite Hose", "Hose", "Beige", "Smart Casual", "a"),
-                ("bag", "Stofftasche", "Accessoire", "Bunt", "Smart Casual", "a"), ("lauf", "Laufshirt", "Sportkleidung", "Gelb", "Sport", "b")]
+                ("band", "Vintage Bandshirt", "Oberteil", "Schwarz", "Stylisch", "a"), ("weit", "Weite Hose", "Hose", "Beige", "Stylisch", "a"),
+                ("bag", "Stofftasche", "Accessoire", "Bunt", "Stylisch", "a"), ("lauf", "Laufshirt", "Sportkleidung", "Gelb", "Sport", "b")]
     store.commit([{"type": "set", "collection": "locations", "id": i, "data": {"name": n, "order": o}} for o, (i, n) in enumerate([("a", "Wohnung"), ("b", "Elternhaus")])]
                  + [{"type": "set", "collection": "items", "id": i, "data": {"name": n, "category": c, "color": f, "styles": [st], "locationId": l, "createdAt": 1}}
                     for i, n, c, f, st, l in wardrobe])
@@ -787,6 +787,26 @@ def test_shop_mode(page, server, photos, monkeypatch, tmp_path):
     own = first.get_attribute("src")
     folder(page, "Oberteil").get_by_role("button", name="Trikot").click()
     d.get_by_text("Bearbeiten", exact=True).click()
+    # Beim Zeichnen steht da, was gerade passiert, auch nach dem Schließen und Öffnen. Fehler bleiben stehen.
+    from server import shop as drawer
+    answer, go = drawer._ask, threading.Event()
+    def slow(prompt, sent):
+        drawer._now.update(step="draw", text=["<path/><rect/>"])
+        go.wait(20)
+        raise drawer.ShopError("Das Limit deines Claude-Abos ist gerade erreicht.")
+    monkeypatch.setattr("server.shop._ask", slow)
+    make.click()
+    expect(d.get_by_text("Claude zeichnet, bisher 2 Formen")).to_be_visible()
+    expect(d.get_by_role("button", name="Wird gezeichnet")).to_be_disabled()
+    shot(page, "sheet-drawing")
+    d.get_by_role("button", name="Schließen").click()
+    page.locator(".folder-open").get_by_role("button", name="Trikot").click()
+    d.get_by_text("Bearbeiten", exact=True).click()
+    expect(d.get_by_text("Claude zeichnet, bisher 2 Formen")).to_be_visible()
+    go.set()
+    expect(d.get_by_role("alert")).to_contain_text("Limit")
+    page.errors.clear()
+    monkeypatch.setattr("server.shop._ask", answer)
     make.click()
     expect(d.locator(".big.shop img")).to_be_visible()
     shot(page, "sheet-shop")
@@ -865,3 +885,50 @@ def test_avatar_wears_the_drawn_garment(page, server, photos, monkeypatch):
     page.reload()
     expect(avatar.locator('[fill="#aa1111"]').first).to_be_attached()
     assert asked == ["top"]     # einmal gerechnet, danach aus dem Browser
+
+
+def test_avatar_follows_the_entered_color(page, server):
+    """Die eingetragene Farbe gilt. Das Foto liefert nur die Nuance und die Streifen."""
+    page.goto(server.url)
+    look = lambda color, cut, name="Hemd": page.evaluate(
+        "([color, cut, name]) => tailor({ name, category: 'Oberteil', color, styles: [] }, 'top', { Weiß: '#ffffff', Schwarz: '#1c1c1c', Blau: '#1f4fa8' }, cut)", [color, cut, name])
+    tone = lambda color, main: [int(look(color, {"main": main})["main"][n:n + 2], 16) for n in (1, 3, 5)]
+    assert min(tone("Weiß", "#9c9d9e")) > 240                       # graues Foto, weiß eingetragen
+    assert max(tone("Schwarz", "#484c5c")) < 50
+    r, g, b = tone("Blau", "#1d1e1f")
+    assert b > r + 15 and b < 100                                   # dunkle Jeans bleibt dunkel, wird aber blau
+    assert look("Blau", {"main": "#3f5a96"})["main"] == "#3f5a96"   # passt schon
+    assert look("Bunt", {"main": "#2d2b29"})["main"] == "#2d2b29"
+    stripes = {"c": "#b7b8b9", "c2": "#30406a", "gap": .05, "w": .3, "way": "längs"}
+    white = look("Weiß", {"main": "#b7b8b9", "stripes": stripes})
+    assert white["main"] > "#f0f0f0" and white["lines"]["down"]
+    # Blau eingetragen, im Foto überwiegt Weiß: Die Streifen sind das Blaue
+    blue = look("Blau", {"main": "#b7b8b9", "stripes": stripes})
+    assert blue["main"] > "#f0f0f0" and blue["lines"]["c"][5:] > blue["lines"]["c"][1:3]
+    assert look("Weiß", {"main": "#b7b8b9", "stripes": {**stripes, "c2": "url(#x)"}}).get("lines") is None
+    # Ein langärmliges Shirt darf auch „T-Shirt“ heißen
+    assert look("Weiß", {"sleeve": "lang"}, "Bretagne T-Shirt")["sleeve"] == "lang"
+    assert look("Weiß", {"sleeve": "kurz"}, "Honda T-Shirt")["sleeve"] == "kurz"
+
+
+def test_stage_word_is_typed(page, server):
+    """Das Wort auf der Bühne wird gelöscht und neu geschrieben. Jedes passt zwischen die Scheinwerfer."""
+    welcome(page, server.url)
+    page.goto(server.url)
+    word = page.locator(".slide .word")
+    expect(word).to_have_text("Drip")
+    expect(page.locator(".slide .light")).to_have_count(2)
+    for text in ("Stylé", "Estiloso"):
+        expect(word).to_have_text(text, timeout=9000)
+        shot(page, "sheet-stage-" + text)
+        for w in (360, 1280):
+            page.set_viewport_size({"width": w, "height": 740})
+            left, right, lamp, lamp2 = page.evaluate("""() => { const b = document.querySelector(".slide .word").getBoundingClientRect();
+                return [b.left, b.right, ...[...document.querySelectorAll(".light")].map(l => l.getBoundingClientRect().left)]; }""")
+            assert lamp < left and right < lamp2
+            no_overflow(page)
+    expect(page.get_by_role("heading", name="Drip")).to_be_visible()        # Vorlesen lassen bleibt ruhig
+    page.emulate_media(reduced_motion="reduce")
+    page.reload()
+    page.wait_for_timeout(3000)
+    expect(word).to_have_text("Drip")

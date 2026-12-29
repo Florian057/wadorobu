@@ -21,7 +21,7 @@ OLD_MARK = MARK.replace("Wado", "Wadorobu")      # früherer Name der App
 OWN = re.compile(r"\A---\n(?:(?!---\n).*\n)*?wado(?:robu)?: \"?([^\"\n]+)\"?\n")
 # Frühere Style-Namen, wie in app/app.js
 OLD_CATEGORIES = {"Unterhose": "Unterwäsche"}
-OLD_STYLES = {"Alltag": "Casual", "Gemütlich": "Casual", "Streetwear": "Casual", "Schick": "Business", "Performative": "Smart Casual"}
+OLD_STYLES = {"Alltag": "Casual", "Gemütlich": "Casual", "Streetwear": "Casual", "Schick": "Business", "Performative": "Stylisch", "Smart Casual": "Stylisch", "Statement": "Stylisch"}
 GUIDE = """# Kleiderschrank
 
 Dieser Ordner ist der Kleiderschrank des Nutzers, geschrieben von der App Wado.
@@ -35,7 +35,7 @@ Dieser Ordner ist der Kleiderschrank des Nutzers, geschrieben von der App Wado.
 Regeln:
 
 - Für Outfits nur Teile vorschlagen, die am gefragten Standort liegen. Ist der Standort unklar, nachfragen.
-- Styles sind Sport, Business, Smart Casual (zwischen Business und Casual) und Casual.
+- Styles sind Sport, Business, Stylisch (bewusst gestylt, auffällig) und Casual.
 - Die App liest Änderungen hier nicht zurück. Umzüge, neue Teile und Korrekturen macht der Nutzer in der App.
 - Eigene Notizen nur unter die Trennlinie einer Notiz schreiben oder in eine neue Datei. Alles darüber wird überschrieben.
 """

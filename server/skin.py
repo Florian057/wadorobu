@@ -23,6 +23,9 @@ SLOTS = {
     "free": set(),
 }
 
+# Hochzählen, wenn `pattern` anders rechnet. Sonst zeigt der Browser weiter die gemerkten alten Schnitte.
+VERSION = 4
+
 # Ein durchsichtiger Punkt, wenn sich kein Teil finden lässt
 EMPTY = bytes.fromhex("524946461a000000574542505650384c0d0000002f00000010071011118888fe0700")
 
@@ -166,6 +169,75 @@ def _palette(points, k: int):
     return label.ravel(), centre
 
 
+def _tiles(light, size: int):
+    """Den Stoff in Felder teilen. Pro Feld: Wie stark, wie breit und in welcher Richtung wiederholt sich etwas?
+
+    Spalten: Anteil der stärksten Wiederholung, Abstand in Bildpunkten, Richtung in Grad (90 = quer), Kontrast.
+    """
+    import cv2
+    import numpy as np
+
+    window = np.outer(np.hanning(size), np.hanning(size))
+    freq = np.fft.fftfreq(size)
+    fy, fx = np.meshgrid(freq, freq, indexing="ij")
+    radius, step, out = np.hypot(fx, fy), 1 / size, []
+    for y in range(0, light.shape[0] - size + 1, size // 2):
+        for x in range(0, light.shape[1] - size + 1, size // 2):
+            tile = light[y:y + size, x:x + size]
+            tile = tile - cv2.GaussianBlur(tile, (0, 0), size / 4)
+            power = np.abs(np.fft.fft2(tile * window)) ** 2
+            power[radius < 2.4 * step] = 0          # Falten und Schatten sind breiter als ein Drittel des Feldes
+            k = np.unravel_index(power.argmax(), power.shape)
+            near = np.minimum(np.hypot(fx - fx[k], fy - fy[k]), np.hypot(fx + fx[k], fy + fy[k])) < 1.8 * step
+            out.append((power[near].sum() / max(power.sum(), 1e-6), 1 / radius[k], np.degrees(np.arctan2(fy[k], fx[k])) % 180, tile.std()))
+    return np.array(out).reshape(-1, 4)
+
+
+def _stripes(body, wide: float) -> dict | None:
+    """Gleichmäßige Streifen, quer oder längs. Sie müssen sich fast überall wiederholen, ein Aufdruck tut das nicht.
+
+    `gap` ist der Abstand von Streifen zu Streifen, gemessen an der Breite des Rumpfs, `w` die Breite des Strichs daran.
+    """
+    import cv2
+    import numpy as np
+
+    light = body[:, :, 0]
+    for size in (72, 180):
+        tiles = _tiles(light, size)
+        if len(tiles) < 4:
+            continue
+        good = tiles[(tiles[:, 0] > .4) & (tiles[:, 3] > 4)]
+        if len(good) < .6 * len(tiles):
+            continue
+        across = np.abs(good[:, 2] - 90) < 45
+        if .25 < across.mean() < .75:       # kariert oder wirr
+            continue
+        flat = bool(across.mean() > .5)
+        gap = float(np.median(good[across == flat, 1]))
+        level = light - cv2.GaussianBlur(light, (0, 0), gap)
+        # Bis an beide Ränder, sonst sind es nur untereinander gedruckte Zeilen
+        along = level if flat else level.T
+        rim = max(4, along.shape[1] // 12)
+        if min(along[:, :rim].std(), along[:, -rim:].std()) < .5 * along.std():
+            continue
+        low, high = np.quantile(level, [.08, .92])
+        dark, bright = level < low * .6, level > high * .6
+        thin = float((level < (low + high) / 2).mean())
+        a, b = np.median(body[bright], 0), np.median(body[dark], 0)
+        if thin > .5:       # Grund ist, was mehr Fläche hat
+            a, b, thin = b, a, 1 - thin
+        return {"c": _hex(a), "c2": _hex(b), "gap": round(float(gap / wide), 4), "w": round(thin, 2), "way": "quer" if flat else "längs"}
+    return None
+
+
+def _all_over(body) -> bool:
+    """Ist wirklich der ganze Stoff gemustert? Neben einem Aufdruck bleiben Felder glatt."""
+    import numpy as np
+
+    tiles = _tiles(body[:, :, 0], 72)
+    return len(tiles) > 0 and float(np.quantile(tiles[:, 3], .12)) > 6
+
+
 def _bands(body) -> list[dict]:
     """Quer laufende Muster als Streifen von oben nach unten: Grundfarbe, zweite Farbe, Motiv, Anteil an der Höhe."""
     import cv2
@@ -239,30 +311,33 @@ def _art(area, inside, main, limit: float) -> dict | None:
     if not good:
         return None
     big = max(good, key=lambda i: stats[i][4])
-    x, y, bw, bh, size = stats[big]
-    if size > w * h * limit:
+    if stats[big][4] > w * h * limit:
         return None
+    # Schriftzug, Bild und Logo sind oft einzelne Flecken. Alles Nennenswerte gehört zum Aufdruck.
+    good = [i for i in good if stats[i][4] > stats[big][4] * .04]
+    x, y = min(stats[i][0] for i in good), min(stats[i][1] for i in good)
+    bw, bh = max(stats[i][0] + stats[i][2] for i in good) - x, max(stats[i][1] + stats[i][3] for i in good) - y
     x0, y0, x1, y1 = max(0, x - 2), max(0, y - 2), min(w, x + bw + 2), min(h, y + bh + 2)
-    zoom = max(1, min(6, 260 / max(bw, bh)))
+    zoom = max(1, min(6, 420 / max(bw, bh)))
     spot = cv2.resize(area[y0:y1, x0:x1], None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
     spot = cv2.bilateralFilter(spot, 7, 18, 5)
-    mask = cv2.resize((label[y0:y1, x0:x1] == big).astype(np.uint8), (spot.shape[1], spot.shape[0]), interpolation=cv2.INTER_NEAREST)
-    # Grundfarbe und höchstens drei weitere
+    mask = cv2.resize(np.isin(label[y0:y1, x0:x1], good).astype(np.uint8), (spot.shape[1], spot.shape[0]), interpolation=cv2.INTER_NEAREST)
+    # Grundfarbe und höchstens fünf weitere
     points = spot[mask > 0]
-    ids, centre = _palette(points, 4)
+    ids, centre = _palette(points, 6)
     full = np.full(mask.shape, -1)
     full[mask > 0] = ids
     shapes = []
-    for c in sorted(range(4), key=lambda c: -(ids == c).sum()):
+    for c in sorted(range(6), key=lambda c: -(ids == c).sum()):
         if _far(centre[c], main) < 11:
             continue
-        flat = cv2.morphologyEx((full == c).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        flat = cv2.morphologyEx((full == c).astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
         edges, _ = cv2.findContours(flat, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
         path = ""
-        for e in sorted(edges, key=cv2.contourArea, reverse=True)[:24]:
-            if cv2.contourArea(e) < mask.size * .0012:
+        for e in sorted(edges, key=cv2.contourArea, reverse=True)[:60]:
+            if cv2.contourArea(e) < mask.size * .0003:
                 break
-            e = cv2.approxPolyDP(e, 1.3, True)[:, 0]
+            e = cv2.approxPolyDP(e, 1, True)[:, 0]
             if len(e) > 2:
                 path += "M" + "L".join(f"{round((x0 + px / zoom) / w * 1000)} {round((y0 + py / zoom) / h * 1000)}" for px, py in e) + "Z"
         if path:
@@ -280,6 +355,8 @@ def pattern(path: Path, slot: str) -> dict:
     import numpy as np
 
     image = detect.open_image(path.read_bytes())
+    image.thumbnail((1200, 1200))
+    fine = np.asarray(image)[:, :, ::-1].copy()         # für feine Streifen
     image.thumbnail((640, 640))
     with _busy:
         pixels, mask = _outline(image, slot)
@@ -290,6 +367,9 @@ def pattern(path: Path, slot: str) -> dict:
         turn = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1)
         pixels = cv2.warpAffine(pixels, turn, (w, h), borderMode=cv2.BORDER_REPLICATE)
         mask = cv2.warpAffine(mask, turn, (w, h), flags=cv2.INTER_NEAREST)
+        h, w = fine.shape[:2]
+        fine = cv2.warpAffine(fine, cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1), (w, h), borderMode=cv2.BORDER_REPLICATE)
+    scale = fine.shape[0] / mask.shape[0]
     ys, xs = np.nonzero(mask)
     top, bottom = np.quantile(ys, [.004, .996]).astype(int)
     left, right = np.quantile(xs, [.004, .996]).astype(int)
@@ -334,7 +414,10 @@ def pattern(path: Path, slot: str) -> dict:
             return {}
         out = {"main": _hex(main), "short": bool(high < wide * 1.25)}
         low = mask[int(top + high * .72):int(top + high * .9), left:right].sum(1)
-        out["fit"] = "weit" if np.median(low) / 2 > high * .2 else "eng" if np.median(low) / 2 < high * .13 else "normal"
+        # Nur wenn zwischen den Beinen Platz ist, liegt die Hose offen da. Gefaltet auf dem Bügel sagt die Breite nichts.
+        legs = mask[int(top + high * .6):int(top + high * .92), int(left + wide * .3):int(right - wide * .3)]
+        apart = (legs == 0).any(1).mean() > .5
+        out["fit"] = "normal" if not apart else "weit" if np.median(low) / 2 > high * .2 else "eng" if np.median(low) / 2 < high * .13 else "normal"
         waist = color(top, top + high * .07, left + wide * .25, right - wide * .25)
         if waist is not None and _far(waist, main) > 18:
             out["waist"] = _hex(waist)
@@ -362,15 +445,20 @@ def pattern(path: Path, slot: str) -> dict:
     for side in (mask[:, left:int(max(left + 1, l - wide * .02))], mask[:, int(min(right - 1, r + wide * .02)):right]):
         rows = np.nonzero(side.sum(1) > 2)[0]
         reach.append((rows.max() - top) / high if len(rows) else 0)
-    out["sleeve"] = "lang" if max(reach) > .6 else "kurz" if max(reach) > .15 else "ohne"
+    out["sleeve"] = "lang" if max(reach) > .75 else "kurz" if max(reach) > .15 else "ohne"
     y0, y1 = int(top + high * .1), int(top + high * .94)
-    if bands := _bands(lab[y0:y1, int(cx - half * .8):int(cx + half * .8)]):
+    ty, tx = slice(int((top + high * .2) * scale), int((top + high * .88) * scale)), slice(int((cx - half * .92) * scale), int((cx + half * .92) * scale))
+    torso = cv2.cvtColor(fine[ty, tx].astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+    if stripes := _stripes(torso, (r - l) * scale):
+        out |= {"main": stripes["c"], "stripes": stripes}
+    elif _all_over(torso) and (bands := _bands(lab[y0:y1, int(cx - half * .8):int(cx + half * .8)])):
         out["bands"] = bands
     else:
         sides = [color(top + high * .5, top + high * .85, l, l + half * .22), color(top + high * .5, top + high * .85, r - half * .22, r)]
         if all(s is not None and _far(s, main) > 15 for s in sides):
             out["side"] = _hex(np.mean(sides, 0))
-        y0, y1, x0, x1 = int(top + high * .16), int(top + high * .85), int(cx - half * .72), int(cx + half * .72)
+        reach = half * (.72 if "side" in out else .96)      # große Aufdrucke gehen fast bis zur Naht
+        y0, y1, x0, x1 = int(top + high * .16), int(top + high * .85), int(cx - reach), int(cx + reach)
         if art := _art(lab[y0:y1, x0:x1], mask[y0:y1, x0:x1], main, .7):
             out["art"] = {**art, "size": [x1 - x0, y1 - y0]}
         # Reißverschluss oder Knopfleiste: ein schmaler andersfarbiger Strich in der Mitte

@@ -9,12 +9,12 @@ const COLORS = { Schwarz: "#1c1c1c", Weiß: "#ffffff", Grau: "#8d9094", Beige: "
 const STYLE_RULES = {
   Sport: "Funktionsstoff, Trikot, Trainingskleidung",
   Business: "Hemd, Blazer, Stoffhose, Lederschuhe",
-  "Smart Casual": "zwischen Business und Casual: Polo, Feinstrick, Chino, Overshirt, Loafer, schlichte Ledersneaker",
+  Stylisch: "bewusst gestylt, fällt auf: Grafik-Shirt, Muster, Baggy, besondere Cap oder Sneaker",
   Casual: "alles andere: Jeans, T-Shirt, Hoodie, Sneaker",
 };
 const REST = "Sonstiges";      // Ordner für Teile ohne Kategorie
 const STYLES = Object.keys(STYLE_RULES);
-const OLD_STYLES = { Alltag: "Casual", Gemütlich: "Casual", Streetwear: "Casual", Schick: "Business", Performative: "Smart Casual" };
+const OLD_STYLES = { Alltag: "Casual", Gemütlich: "Casual", Streetwear: "Casual", Schick: "Business", Performative: "Stylisch", "Smart Casual": "Stylisch", Statement: "Stylisch" };
 const styleOf = s => OLD_STYLES[s] || (STYLES.includes(s) ? s : "");
 const HOCKEY = ["Trikot", "Hose", "Stutzen", "Schuhe", "Trainingsshirt", "Trainingshose", "Schützer", "Anderes"];
 // Gespeichert bleibt der kurze Name, angezeigt wird der genaue.
@@ -291,7 +291,25 @@ function picture(rec, alt = "", cls = "pic") {
   return box;
 }
 // Knopf unter „Bearbeiten“. `kind` ist "items" oder "outfits", `changed` zeichnet das große Bild neu.
+// Die laufende Zeichnung: {key, el}. Schließt du das Teil und öffnest es wieder, steht der Stand noch da.
+let drawing = null;
+const shopViews = {}, shopErrors = {};      // je Teil die zuletzt geöffnete Ansicht und der letzte Fehler
+const STEPS = { send: () => "Das Foto geht an Claude", look: () => "Claude sieht sich das Foto an", wait: () => "Claude ist gerade überlastet und versucht es gleich noch mal",
+  draw: n => n ? `Claude zeichnet, bisher ${n} ${n === 1 ? "Form" : "Formen"}` : "Claude fängt an zu zeichnen" };
+function drawingState(key) {
+  const step = h("b", {}, STEPS.send()), time = h("span", { cls: "soft small" }, "0:00"), began = Date.now();
+  const el = h("div", { cls: "drawing" }, h("div", { cls: "line-up" }, h("span", { role: "status" }, step), time), h("div", { cls: "sweep" }),
+    h("p", { cls: "soft small" }, "Meist dauert es etwa drei Minuten. Du kannst das Teil schließen, lass nur die App offen."));
+  const clock = setInterval(() => { const s = Math.round((Date.now() - began) / 1000); time.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }, 1000);
+  const ask = setInterval(async () => {
+    const now = await store.shopProgress().catch(() => null);        // Nur Anzeige: Über Fehler entscheidet die Zeichnung selbst
+    if (drawing?.el === el && Object.hasOwn(STEPS, now?.step)) step.textContent = STEPS[now.step](Number(now.shapes) || 0);
+  }, 1500);
+  drawing = { key, el, stop() { clearInterval(clock); clearInterval(ask); drawing = null; } };
+  return drawing;
+}
 function shopTools(kind, id, changed) {
+  const key = kind + id;
   const box = h("section", { cls: "shop-tools" });
   const put = async shopId => {
     const old = data[kind][id]?.shopId;
@@ -302,27 +320,35 @@ function shopTools(kind, id, changed) {
     try { await put(made); } catch (e) { await store.removePhoto(made).catch(() => {}); throw e; }
     setMode("shop");
     toast(message);
-    paint(); changed();
+    shopViews[key].paint(); shopViews[key].changed();
   };
   const paint = () => {
     const doc = data[kind][id];
     if (!doc) return;
     const source = doc.photoId || (kind === "outfits" && (doc.itemIds || []).some(i => data.items[i]?.photoId));
-    const status = h("p", { cls: "soft small", role: "status" }, store.kind !== "server" ? "Automatisch zeichnen geht nur in der App auf deinem eigenen Rechner. Ein fertiges Bild kannst du hier einsetzen."
+    const busy = drawing?.key === key, failed = shopErrors[key];
+    const status = busy ? drawing.el : failed ? h("p", { cls: "error", role: "alert" }, failed) : h("p", { cls: "soft small", role: "status" }, store.kind !== "server" ? "Automatisch zeichnen geht nur in der App auf deinem eigenen Rechner. Ein fertiges Bild kannst du hier einsetzen."
       : !store.canShop() ? "Zum Zeichnen braucht der Rechner das Programm Claude Code. Es ist dort noch nicht eingerichtet. Ein fertiges Bild kannst du schon einsetzen." : !source ? "Dafür braucht es zuerst ein Foto."
       : "Claude zeichnet das Teil nach. Dafür geht das Foto an Claude und zählt zum Limit deines Abos. Dein Foto bleibt erhalten.");
     box.replaceChildren(h("h3", {}, "Shop-Bild"), status, h("div", { cls: "row" },
-      h("button", { type: "button", disabled: !store.canShop() || !source, onclick: act(async () => {
-        const before = status.textContent;
-        status.textContent = "Claude zeichnet. Das kann ein paar Minuten dauern, lass das Fenster so lange offen.";
-        try { await use(await store.shop(kind, id), "Shop-Bild erstellt"); }
-        catch (e) { status.textContent = before; throw e; }
-      }) }, doc.shopId ? "Shop-Bild neu erstellen" : "Shop-Bild erstellen"),
+      h("button", { type: "button", disabled: !store.canShop() || !source || Boolean(drawing), onclick: async () => {
+        const run = drawingState(key);
+        delete shopErrors[key];
+        paint();
+        try { const made = await store.shop(kind, id); run.stop(); await use(made, "Shop-Bild erstellt"); }
+        catch (e) {
+          run.stop();
+          shopErrors[key] = e instanceof StoreError ? e.message : "Das hat nicht geklappt. Versuch es noch mal.";
+          report(e);
+          shopViews[key].paint();
+        }
+      } }, busy ? "Wird gezeichnet …" : doc.shopId ? "Shop-Bild neu erstellen" : "Shop-Bild erstellen"),
       h("button", { type: "button", onclick: () => choosePhotos(false, async ([file]) => {
         try { await use(await store.addPhoto(await shrinkPhoto(file)), "Shop-Bild eingesetzt"); } catch (e) { report(e); }
       }) }, "Eigenes Shop-Bild"),
       doc.shopId && h("button", { type: "button", cls: "quiet danger", onclick: act(async () => { await put(null); paint(); changed(); }) }, "Shop-Bild entfernen")));
   };
+  shopViews[key] = { paint, changed };
   paint();
   return box;
 }
@@ -539,7 +565,7 @@ function detail(id) {
         h("p", { cls: "soft" }, w.n ? `${w.n}-mal getragen, zuletzt: ${showDay(w.last)}` : "Noch in keinem Outfit")),
       others.length > 0 && amount,
       h("div", { cls: "row" }, others.map(l => h("button", { cls: "main", onclick: act(async () => { if (await move([id], l.id, { from: from?.value, n })) close(); }) }, "Nach " + l.name))),
-      h("details", {}, h("summary", {}, "Bearbeiten"), form.el, h("div", { cls: "actions" },
+      h("details", { cls: "edit" }, h("summary", {}, "Bearbeiten"), form.el, h("div", { cls: "actions" },
         h("button", { onclick: act(async () => {
           const { at, ...rec } = form.read(), now = item(id).at, [to] = Object.keys(at);
           // Nur der Ort ist anders: als Umzug festhalten. Geänderte Stückzahlen sind eine Korrektur.
@@ -613,7 +639,7 @@ function currentLook() {
   const saved = slots && typeof slots === "object"
     ? Object.fromEntries(Object.keys(SLOTS).map(s => [s, item(slots[s])]).filter(([s, i]) => i && slotOf(i) === s)) : null;
   if (saved && (here() === "all" || Object.values(saved).every(i => i.at[here()]))) return saved;
-  for (const s of [saved && lookStyle(saved), "Casual", "Smart Casual", "Business", "Sport"].filter(Boolean)) {
+  for (const s of [saved && lookStyle(saved), "Casual", "Stylisch", "Business", "Sport"].filter(Boolean)) {
     const [first] = suggestions(s);
     if (first) return first;
   }
@@ -713,6 +739,35 @@ function avatarSheet() {
   });
 }
 
+// Das große Wort auf der Bühne. „Drip“ lässt sich nicht wörtlich übersetzen, also steht da, was man dort für „stylisch“ sagt.
+const WORDS = [["Drip", "en"], ["Stylé", "fr"], ["Estiloso", "es"], ["Stiloso", "it"], ["Tarz", "tr"], ["おしゃれ", "ja"], ["멋", "ko"]];
+// Schreibt ein Wort, löscht es wieder und nimmt das nächste. Hört von selbst auf, sobald die Seite wechselt.
+function typedTitle() {
+  const word = h("span", { cls: "word", lang: "en" }, "Drip"), title = h("h1", { "aria-label": "Drip" }, h("span", { cls: "typed", "aria-hidden": "true" }, word, h("i", { cls: "caret" })));
+  const pen = document.createElement("canvas").getContext("2d");
+  // Breite in em, damit auch lange Wörter zwischen die Scheinwerfer passen
+  const fit = text => { pen.font = `800 100px ${getComputedStyle(title).fontFamily}`; title.style.setProperty("--em", (pen.measureText(text).width / 100 + .1).toFixed(2)); };
+  let at = 0, length = 4, back = true;
+  const tick = () => {
+    if (!title.isConnected) return;
+    if (document.hidden) return void setTimeout(tick, 1000);
+    const [text, lang] = WORDS[at], letters = [...text];
+    length += back ? -1 : 1;
+    word.textContent = letters.slice(0, length).join("");
+    if (back && !length) {
+      at = (at + 1) % WORDS.length;
+      back = false;
+      word.lang = WORDS[at][1];
+      fit(WORDS[at][0]);
+      return void setTimeout(tick, 350);
+    }
+    if (!back && length === letters.length) { back = true; return void setTimeout(tick, 2200); }
+    setTimeout(tick, back ? 70 : 130);
+  };
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setTimeout(tick, 2500);
+  return title;
+}
+
 const VIEWS = {
   start(root) {
     const place = h("select", { onchange: () => { remember.set("here", place.value); paintMini(); draw(); } });
@@ -731,7 +786,7 @@ const VIEWS = {
     });
     let key = "";
     const find = h("button", { cls: "quiet", hidden: !canLocate(), onclick: act(() => locate(true)) }, "Standort erkennen");
-    const hero = h("div", { cls: "slide" }), hints = h("fieldset", { cls: "chips" });
+    const cast = h("div", { cls: "cast" }), hero = h("div", { cls: "slide" }, h("i", { cls: "light" }), h("i", { cls: "light right" }), typedTitle(), cast), hints = h("fieldset", { cls: "chips" });
     root.append(h("div", { cls: "wrap spot" }, h("label", {}, "Du bist in", place), find), hero,
       wrap(h("section", { cls: "section", id: "stylen" },
         h("div", { cls: "head" }, h("h2", {}, "Selbst stylen"), h("button", { cls: "quiet", onclick: avatarSheet }, "Avatar ändern")), hints,
@@ -758,7 +813,7 @@ const VIEWS = {
         key = fresh;
         const focus = root.contains(document.activeElement) && document.activeElement.dataset.f;
         stage.replaceChildren(figure(look));
-        hero.replaceChildren(h("h1", {}, "Drip"), figure(look), h("div", { cls: "caption" },
+        cast.replaceChildren(figure(look), h("div", { cls: "caption" },
           h("p", {}, Object.values(look).map(i => i.name).join(", ") || "Noch trägt dein Avatar nur Grau. Leg im Schrank Teile mit Kategorie und Farbe an."),
           h("div", { cls: "row" }, h("button", { cls: "main", "data-f": "own", onclick: act(() => wearToday(currentLook())) }, "Das trage ich heute"),
             h("button", { onclick: () => $("stylen").scrollIntoView({ behavior: "smooth" }) }, "Umstylen"))));

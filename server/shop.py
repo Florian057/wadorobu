@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -41,6 +42,40 @@ class ShopError(Exception):
     """Der Text erscheint so in der App."""
 
 
+# Stand der laufenden Zeichnung. Es gibt höchstens eine, siehe `_one`.
+_now = {"step": "", "since": 0.0, "text": []}
+
+
+def progress() -> dict:
+    """Was gerade passiert: `step` ist leer, "send", "look", "wait" oder "draw", dazu Sekunden und die Zahl gezeichneter Formen."""
+    if not _now["step"]:
+        return {"step": "", "seconds": 0, "shapes": 0}
+    shapes = len(re.findall(r"<(?:path|rect|circle|ellipse|line|polyline|polygon|text|use)\b", "".join(_now["text"])))
+    return {"step": _now["step"], "seconds": round(time.monotonic() - _now["since"]), "shapes": shapes}
+
+
+def _follow(line: str) -> bool:
+    """Eine Zeile von Claude Code auswerten. True, wenn sie nur den Zwischenstand meldet."""
+    try:
+        row = json.loads(line)
+    except ValueError:
+        return False
+    if not isinstance(row, dict):
+        return False
+    if row.get("type") == "system" and "retry" in str(row.get("subtype")):
+        _now["step"] = "wait"
+    if row.get("type") != "stream_event":
+        return False
+    event = row.get("event") or {}
+    if event.get("type") == "message_start":
+        _now.update(step="look", text=[])
+    text = (event.get("delta") or {}).get("text")
+    if text:
+        _now["text"].append(text)
+        _now["step"] = "draw"
+    return True
+
+
 def program() -> str | None:
     """Als Dienst gestartet kennt der Server den Suchpfad des Nutzers oft nicht. Deshalb auch an den üblichen Orten suchen."""
     home = Path.home()
@@ -58,17 +93,38 @@ def _ask(prompt: str, photos: list[bytes]) -> str:
     content = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(p).decode()}} for p in photos[:8]]
     message = {"type": "user", "message": {"role": "user", "content": [*content, {"type": "text", "text": prompt}]}}
     # Keine Werkzeuge, keine eigenen Einstellungen, kein gespeicherter Verlauf: nur Fotos hinein und Text heraus
-    command = [program(), "-p", "--model", MODEL, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    command = [program(), "-p", "--model", MODEL, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence", "--system-prompt", SYSTEM]
-    with tempfile.TemporaryDirectory(prefix="wado-") as folder:
+    lines, late = [], threading.Event()
+    with tempfile.TemporaryDirectory(prefix="wado-") as folder, tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as errors:
         try:
-            run = subprocess.run(command, input=json.dumps(message) + "\n", capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                 timeout=TIMEOUT, cwd=folder, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except subprocess.TimeoutExpired as e:
-            raise ShopError("Claude hat zu lange gebraucht. Versuch es noch mal.") from e
+            run = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True, encoding="utf-8", errors="replace",
+                                   cwd=folder, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError as e:
             raise ShopError("Das Programm Claude Code ließ sich nicht starten.") from e
-    for line in reversed(run.stdout.splitlines()):
+        stop = threading.Timer(TIMEOUT, lambda: (late.set(), run.kill()))
+        stop.start()
+        try:
+            try:
+                run.stdin.write(json.dumps(message) + "\n")
+                run.stdin.close()
+            except OSError:         # Claude Code ist schon beendet. Warum, steht in seiner Ausgabe.
+                pass
+            for line in run.stdout:
+                if not _follow(line):
+                    lines.append(line)
+            run.wait()
+        finally:
+            stop.cancel()
+            if run.poll() is None:
+                run.kill()
+                run.wait()
+            run.stdout.close()
+        errors.seek(0)
+        trouble = errors.read()[-300:]
+    if late.is_set():
+        raise ShopError("Claude hat zu lange gebraucht. Versuch es noch mal.")
+    for line in reversed(lines):
         try:
             row = json.loads(line)
         except ValueError:
@@ -83,7 +139,7 @@ def _ask(prompt: str, photos: list[bytes]) -> str:
             if "limit" in text.lower():
                 raise ShopError("Das Limit deines Claude-Abos ist gerade erreicht. Versuch es später noch mal.")
             raise ShopError("Claude konnte das Bild nicht zeichnen.")
-    print(f"  Claude Code ohne Antwort: {run.stderr[-300:]}", flush=True)
+    print(f"  Claude Code ohne Antwort: {trouble}", flush=True)
     raise ShopError("Claude hat nicht geantwortet. Ist Claude Code auf dem Rechner aktuell?")
 
 
@@ -117,7 +173,9 @@ def create(kind: str, photos: list[bytes]) -> str:
     """kind: "items" oder "outfits". photos: JPEGs, bei einem Outfit ohne eigenes Foto die Fotos seiner Teile. Liefert ein SVG."""
     if not _one.acquire(blocking=False):
         raise ShopError("Claude zeichnet gerade schon ein Bild. Warte, bis es fertig ist.")
+    _now.update(step="send", since=time.monotonic(), text=[])
     try:
         return clean(_ask(PROMPTS[kind], photos))
     finally:
+        _now.update(step="", text=[])
         _one.release()

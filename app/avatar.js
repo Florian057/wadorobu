@@ -39,20 +39,62 @@ const lightness = c => { const [r, g, b] = rgb(c); return (r * .3 + g * .59 + b 
 const seamOf = c => lightness(c) < .3 ? mix(c, "#ffffff", .3) : mix(c, INK, .45);
 const BRIGHT = ["#f6cf2f", "#cf2027", "#ffffff", "#1f4fa8", "#2f7d43"].map((c, n) => ({ c, h: [.22, .2, .12, .24, .22][n] }));
 
+// Die eingetragene Farbe gilt, das Foto bestimmt nur die Nuance: Marine und Jeansblau sind beide Blau, Hellgrau ist nicht Weiß.
+// Pro Farbe: Farbton in Grad, Sättigung und Helligkeit, jeweils von bis. Ein Foto außerhalb davon wird an den Rand geholt.
+const TONES = {
+  Schwarz: [[0, 360], [0, .25], [.08, .16]], Weiß: [[0, 360], [0, .3], [.965, .985]], Grau: [[0, 360], [0, .1], [.42, .78]],
+  Beige: [[30, 46], [.25, .6], [.68, .84]], Braun: [[15, 34], [.25, .6], [.2, .4]], Rot: [[350, 366], [.6, .9], [.36, .52]],
+  Orange: [[20, 34], [.75, 1], [.48, .6]], Gelb: [[44, 56], [.7, 1], [.5, .66]], Grün: [[75, 165], [.25, .7], [.2, .48]],
+  Blau: [[205, 238], [.3, .8], [.2, .5]], Hellblau: [[198, 222], [.4, .85], [.68, .84]], Lila: [[262, 290], [.25, .6], [.3, .6]],
+  Rosa: [[322, 350], [.5, .95], [.72, .86]],
+};
+function toHsl(c) {
+  const [r, g, b] = rgb(c).map(v => v / 255), hi = Math.max(r, g, b), lo = Math.min(r, g, b), d = hi - lo, l = (hi + lo) / 2;
+  const hue = !d ? 0 : hi === r ? ((g - b) / d + 6) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [hue * 60, d ? d / (1 - Math.abs(2 * l - 1)) : 0, l];
+}
+function fromHsl([hue, s, l]) {
+  const at = n => { const k = (n + hue / 30) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return "#" + [0, 8, 4].map(n => Math.round(at(n) * 255).toString(16).padStart(2, "0")).join("");
+}
+function tone(photo, name, colors) {
+  const range = Object.hasOwn(TONES, name) && TONES[name];
+  if (!range) return photo;       // Bunt oder keine Angabe: Das Foto entscheidet
+  let [hue, s, l] = toHsl(photo);
+  const [[from, to], sat, light] = range, clamp = (v, [a, b]) => Math.min(b, Math.max(a, v));
+  // Fast graue Bildpunkte haben keinen brauchbaren Farbton
+  if (s < .1 && to - from < 360) hue = toHsl(colors[name])[0];
+  if (hue + 360 <= to) hue += 360;
+  const away = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+  if (hue < from || hue > to) hue = away(hue, from) < away(hue, to) ? from : to;
+  return fromHsl([hue % 360, clamp(s, sat), clamp(l, light)]);
+}
+const apart = (a, b) => { const x = rgb(a), y = rgb(b); return Math.hypot(...x.map((v, n) => v - y[n])); };
+
 // Was für ein Teil ist das? Der Name zählt zuerst, denn den hast du geprüft, danach das Foto, zuletzt die Kategorie.
 function tailor(i, slot, colors, photo) {
   const n = i.name.toLowerCase(), is = re => re.test(n), p = photo || {};
   const plain = isColor(colors[i.color]) ? colors[i.color] : "#b9b9b9";
-  const c = { main: isColor(p.main) ? p.main : plain };
-  for (const k of ["side", "collar", "waist", "brim"]) if (isColor(p[k])) c[k] = p[k];
+  const seen = isColor(p.main), c = { main: seen ? tone(p.main, i.color, colors) : plain };
+  // Ist ein weißes Teil im Foto grau, war das Licht zu dunkel. Dann sind es auch die anderen Farben.
+  const dim = seen && i.color === "Weiß" ? rgb(p.main).map(v => Math.min(1.6, 250 / Math.max(v, 1))) : [1, 1, 1];
+  const lit = v => "#" + rgb(v).map((x, n) => Math.min(255, Math.round(x * dim[n])).toString(16).padStart(2, "0")).join("");
+  for (const k of ["side", "collar", "waist", "brim"]) if (isColor(p[k])) c[k] = lit(p[k]);
+  const s = p.stripes;
+  if (isColor(s?.c) && isColor(s.c2) && s.gap > 0 && s.gap < 1 && s.w > 0 && s.w < 1) {
+    // Welche der beiden Farben hast du eingetragen? Die andere bleibt, wie das Foto sie zeigt.
+    const own = isColor(colors[i.color]) && apart(s.c2, colors[i.color]) + 40 < apart(s.c, colors[i.color]);
+    if (own) c.main = lightness(s.c) > .65 ? tone(s.c, "Weiß", colors) : s.c;
+    c.lines = { c: own ? tone(s.c2, i.color, colors) : lit(s.c2), gap: s.gap, w: s.w, down: s.way === "längs" };
+  }
   const bands = Array.isArray(p.bands) ? p.bands.filter(b => isColor(b?.c) && b.h > 0 && b.h <= 1).slice(0, 24) : [];
-  c.bands = bands.length ? bands : i.color === "Bunt" && !isColor(p.main) ? BRIGHT : null;
-  const box = p.art?.box, shapes = p.art?.shapes?.filter?.(s => isColor(s?.c) && isPath(s.d));
+  c.bands = bands.length ? bands : i.color === "Bunt" && !seen ? BRIGHT : null;
+  const box = p.art?.box, shapes = p.art?.shapes?.filter?.(s => isColor(s?.c) && isPath(s.d)).map(s => ({ d: s.d, c: lit(s.c) }));
   if (shapes?.length && box?.length === 4 && box.every(Number.isFinite) && p.art.size?.length === 2 && p.art.size.every(v => v > 0)) c.art = { box, shapes, size: p.art.size };
   if (slot === "bottom") {
     c.short = (Boolean(i.hockey) && !is(/lang/)) || is(/short|kurz|bermuda/) || (Boolean(p.short) && !is(/lang|jeans|baggy/));
     c.fit = is(/baggy|weit|wide|marlene|cargo/) ? "weit" : is(/skinny|slim|eng|leggin|tight/) ? "eng" : ["weit", "eng"].includes(p.fit) ? p.fit : "normal";
-    c.denim = is(/jeans|denim/) || Boolean(p.denim);
+    c.denim = is(/jeans|denim|levi/) || Boolean(p.denim);
     c.cargo = is(/cargo/);
     c.sweat = is(/jogg|sweat|trainings/);
     return c;
@@ -66,8 +108,9 @@ function tailor(i, slot, colors, photo) {
   c.long = is(/mantel|parka/);
   c.half = is(/half.?zip|troyer|quarter/) || (p.close === "halb" && !c.shirt && !c.polo);
   c.open = slot === "layer" && !c.half && (i.category === "Jacke" || c.blazer || is(/cardigan|strickjacke|jacke|weste|zip/));
-  c.zip = !c.open && !c.half && p.close === "ganz" && !c.shirt;
-  c.sleeve = is(/weste|tanktop|top\b|sleeveless|ärmellos|unterhemd/) ? "ohne" : is(/t-shirt|kurz|polo/) && !is(/lang/) ? "kurz"
+  if (i.hockey?.type === "Trikot") c.half = false;
+  c.zip = i.hockey?.type !== "Trikot" && !c.open && !c.half && p.close === "ganz" && !c.shirt;
+  c.sleeve = is(/weste|tanktop|top\b|sleeveless|ärmellos|unterhemd/) ? "ohne" : is(/kurz|polo/) || (is(/t-shirt/) && p.sleeve !== "lang" && !is(/lang/)) ? "kurz"
     : slot === "layer" || c.shirt || is(/lang|sleeve|longsleeve|fleece/) ? "lang" : ["lang", "kurz", "ohne"].includes(p.sleeve) ? p.sleeve : "kurz";
   return c;
 }
@@ -109,6 +152,15 @@ function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar", c
     }
     return out;
   };
+  // Gleichmäßige Streifen über den ganzen Körper, die Fläche darum schneidet zu. Sehr feine werden breiter, sonst flimmern sie.
+  const lines = l => {
+    if (!l) return "";
+    const gap = Math.max(4.4, l.gap * 76), w = Math.max(1.1, gap * Math.min(.6, l.w));
+    let d = "";
+    if (l.down) for (let q = 100 - gap * Math.ceil(72 / gap); q < 172; q += gap) d += `M${q.toFixed(1)} 100V320`;
+    else for (let q = 122; q < 320; q += gap) d += `M28 ${q.toFixed(1)}Q100 ${(q + 7).toFixed(1)} 172 ${q.toFixed(1)}`;
+    return `<path d="${d}" fill="none" stroke="${l.c}" stroke-width="${w.toFixed(1)}"/>`;
+  };
   // Aufdruck aus dem Foto: sitzt dort, wo er auch auf dem Teil sitzt. `min` macht winzige Logos noch erkennbar.
   const print = (art, x, y, w, h, min = 0) => {
     if (!art) return "";
@@ -117,7 +169,7 @@ function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar", c
     if (ph > h) { pw *= h / ph; ph = h; }
     const cx = Math.min(x + w - pw / 2, Math.max(x + pw / 2, x + (x0 + x1) / 2000 * w)), cy = Math.min(y + h - ph / 2, Math.max(y + ph / 2, y + (y0 + y1) / 2000 * h));
     return `<g transform="translate(${(cx - pw / 2).toFixed(2)} ${(cy - ph / 2).toFixed(2)}) scale(${(pw / (x1 - x0)).toFixed(5)} ${(ph / (y1 - y0)).toFixed(5)}) translate(${-x0} ${-y0})">`
-      + art.shapes.map(s => `<path d="${s.d}" fill="${s.c}" fill-rule="evenodd" stroke="${s.c}" stroke-width="6" stroke-linejoin="round"/>`).join("") + "</g>";
+      + art.shapes.map(s => `<path d="${s.d}" fill="${s.c}" fill-rule="evenodd" stroke="${s.c}" stroke-width="3" stroke-linejoin="round"/>`).join("") + "</g>";
   };
   const ribs = (x, y, w, h, c) => { let d = ""; for (let q = x + 3; q < x + w; q += 4) d += `M${q} ${y}v${h}`; return line(d, c, 1, 'opacity=".7"'); };
 
@@ -182,7 +234,7 @@ function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar", c
   // Oberteile. `big` ist die Lage drüber: etwas weiter und länger.
   const wear = (i, c, big) => {
     const seam = seamOf(c.main), g = big ? 2 : 0, hem = (c.long ? 300 : 230) + g * 2, dark = c.collar || mix(c.main, INK, .22);
-    const cloth = (x, w) => stripes(c.bands, x, 122, w, hem - 122);
+    const cloth = (x, w) => c.lines ? lines(c.lines) : stripes(c.bands, x, 122, w, hem - 122);
     let s = "";
     if (c.sleeve !== "ohne") {
       const d = c.sleeve === "lang" ? `M${68 - g} 122 C${54 - g} 130 ${46 - g} 172 ${41 - g} 208 Q${51 - g} 214 ${63 + g} 210 C66 186 71 168 80 150 Z`
@@ -202,7 +254,7 @@ function drawAvatar(face, look, colors, { bust = false, label = "Dein Avatar", c
     else inner += line(`M56 ${hem - 6} Q100 ${hem + 1} 144 ${hem - 6}`, seam, 1.4);
     const number = /^\d{1,4}$/.test(i.hockey?.number || "") ? i.hockey.number : "";
     if (number) inner += `<text x="100" y="190" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="800" font-size="${number.length > 2 ? 26 : 38}" fill="${lightness(c.main) > .6 ? INK : "#ffffff"}">${number}</text>`;
-    else inner += print(c.art, 70, 134, 60, hem - 152, 9);
+    else inner += print(c.art, 64, 134, 72, hem - 152, 9);
     inner += line(`M70 ${hem - 26} q8 5 15 2 M130 ${hem - 34} q-7 6 -14 4`, seam, 1.4);
     if (c.open) {
       // Offen getragen: zwei Hälften, dazwischen bleibt das Teil darunter sichtbar
